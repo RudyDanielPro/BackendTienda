@@ -857,15 +857,17 @@ public class PedidoService {
 
                     .append("*\n");
 
-            // No mostrar la talla Unidad.
+            // Los productos de talla Unidad no muestran talla
+            // ni color en el mensaje. Los datos del pedido se conservan.
+            boolean esUnidad = detalle.getTalla() != null
 
-            if (detalle.getTalla() != null
-
-                    && !detalle.getTalla().isBlank()
-
-                    && !"Unidad".equalsIgnoreCase(
+                    && "Unidad".equalsIgnoreCase(
                             detalle.getTalla().trim()
-                    )) {
+                    );
+
+            if (!esUnidad && detalle.getTalla() != null
+
+                    && !detalle.getTalla().isBlank()) {
 
                 mensaje.append("Talla: ")
 
@@ -874,7 +876,7 @@ public class PedidoService {
                         .append("\n");
             }
 
-            if (detalle.getColor() != null
+            if (!esUnidad && detalle.getColor() != null
 
                     && !detalle.getColor().isBlank()) {
 
