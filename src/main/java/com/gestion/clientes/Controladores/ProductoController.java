@@ -3,318 +3,1057 @@ package com.gestion.clientes.Controladores;
 import com.gestion.clientes.Entidades.Producto;
 import com.gestion.clientes.Entidades.ProductoFoto;
 import com.gestion.clientes.Entidades.ProductoTalla;
+
 import com.gestion.clientes.Repositorios.ProductoRepository;
+
 import com.gestion.clientes.Servicios.CloudinaryService;
-import com.gestion.clientes.Servicios.EmailService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.gestion.clientes.Servicios.TasaCambioService;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+
+import org.springframework.transaction.annotation.Transactional;
+
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
+import java.math.RoundingMode;
 import java.util.*;
 
 @RestController
 @RequestMapping("/api")
-@CrossOrigin(origins = "*")
 public class ProductoController {
 
-    @Autowired
-    private ProductoRepository productoRepository;
+    private final ProductoRepository productoRepository;
+    private final CloudinaryService cloudinaryService;
+    private final TasaCambioService tasaCambioService;
 
-    @Autowired
-    private CloudinaryService cloudinaryService;
+    public ProductoController(
+            ProductoRepository productoRepository,
+            CloudinaryService cloudinaryService,
+            TasaCambioService tasaCambioService
+    ) {
 
-    @Autowired
-    private EmailService emailService;
+        this.productoRepository = productoRepository;
+        this.cloudinaryService = cloudinaryService;
+        this.tasaCambioService = tasaCambioService;
+    }
 
     // ============================================
-    // 1. OBTENER TODOS LOS PRODUCTOS (PAGINACIÓN POR ID - MÁXIMO 10 POR PÁGINA)
+    // 1. LISTAR PRODUCTOS PAGINADOS
+    // PRECIOS EN USD Y CUP
     // ============================================
+
     @GetMapping("/productos")
-    public ResponseEntity<Map<String, Object>> listarProductosPaginados(
-            @RequestParam(defaultValue = "0") int page) {
-        
-        try {
-            // TAMAÑO FIJO: Máximo 10 productos por página
-            int size = 10;
-            
-            // SIEMPRE ordenado por ID ascendente
-            Pageable pageable = PageRequest.of(page, size, Sort.by("id").ascending());
-            
-            // Obtener página de productos ordenados por ID
-            Page<Producto> pageProductos = productoRepository.findAll(pageable);
-            
-            // Crear respuesta estructurada con metadatos de paginación
-            Map<String, Object> response = new LinkedHashMap<>();
-            response.put("content", pageProductos.getContent());
-            response.put("pageNumber", pageProductos.getNumber());
-            response.put("pageSize", pageProductos.getSize());
-            response.put("totalElements", pageProductos.getTotalElements());
-            response.put("totalPages", pageProductos.getTotalPages());
-            response.put("last", pageProductos.isLast());
-            response.put("first", pageProductos.isFirst());
-            response.put("empty", pageProductos.isEmpty());
-            response.put("nextPage", pageProductos.isLast() ? null : page + 1);
-            response.put("previousPage", pageProductos.isFirst() ? null : page - 1);
-            response.put("currentPageItems", pageProductos.getNumberOfElements());
-            
-            return ResponseEntity.ok(response);
-            
-        } catch (Exception e) {
-            Map<String, Object> errorResponse = new HashMap<>();
-            errorResponse.put("error", "Error al obtener productos paginados: " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(errorResponse);
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>>
+            listarProductosPaginados(
+
+                    @RequestParam(
+                            name = "page",
+                            defaultValue = "0"
+                    ) int page
+            ) {
+
+        if (page < 0) {
+            throw invalido("Página inválida.");
         }
+
+        int size = 10;
+
+        // Obtener la tasa de cambio vigente.
+
+        TasaCambioService.TasaCambioDTO tasaActual =
+                tasaCambioService.consultar();
+
+        Page<Producto> pageProductos =
+                productoRepository.findAll(
+
+                        PageRequest.of(
+                                page,
+                                size,
+                                Sort.by("id").ascending()
+                        )
+                );
+
+        List<Map<String, Object>> productos =
+                new ArrayList<>();
+
+        for (Producto producto : pageProductos.getContent()) {
+
+            Map<String, Object> datos =
+                    new LinkedHashMap<>();
+
+            datos.put("id", producto.getId());
+
+            datos.put("nombre", producto.getNombre());
+
+            datos.put("precio", producto.getPrecio());
+
+            datos.put("color", producto.getColor());
+
+            datos.put("categoria", producto.getCategoria());
+
+            datos.put("descripcion", producto.getDescripcion());
+
+            datos.put(
+                    "tallas",
+                    new ArrayList<>(producto.getTallas())
+            );
+
+            datos.put("foto", producto.getFoto());
+
+            datos.put("foto2", producto.getFoto2());
+
+            // Calcular precio en CUP.
+
+            BigDecimal precioCup = null;
+
+            if (tasaActual.configurada()
+
+                    && producto.getPrecio() != null
+
+                    && producto.getPrecio().signum() >= 0) {
+
+                precioCup =
+                        tasaCambioService.convertirUsdACup(
+
+                                producto.getPrecio(),
+
+                                tasaActual.cupPorUsd()
+                        );
+            }
+
+            datos.put("precioCup", precioCup);
+
+            productos.add(datos);
+        }
+
+        Map<String, Object> response =
+                new LinkedHashMap<>();
+
+        response.put("content", productos);
+
+        // Informacion de la tasa para el catalogo.
+
+        response.put(
+                "tasaCambioConfigurada",
+                tasaActual.configurada()
+        );
+
+        response.put(
+                "tasaCambioUsdCup",
+                tasaActual.cupPorUsd()
+        );
+
+        response.put(
+                "tasaCambioActualizada",
+                tasaActual.fechaActualizacion()
+        );
+
+        // Informacion de paginacion.
+
+        response.put(
+                "pageNumber",
+                pageProductos.getNumber()
+        );
+
+        response.put(
+                "pageSize",
+                pageProductos.getSize()
+        );
+
+        response.put(
+                "totalElements",
+                pageProductos.getTotalElements()
+        );
+
+        response.put(
+                "totalPages",
+                pageProductos.getTotalPages()
+        );
+
+        response.put(
+                "last",
+                pageProductos.isLast()
+        );
+
+        response.put(
+                "first",
+                pageProductos.isFirst()
+        );
+
+        response.put(
+                "empty",
+                pageProductos.isEmpty()
+        );
+
+        response.put(
+                "nextPage",
+                pageProductos.isLast()
+                        ? null
+                        : page + 1
+        );
+
+        response.put(
+                "previousPage",
+                pageProductos.isFirst()
+                        ? null
+                        : page - 1
+        );
+
+        response.put(
+                "currentPageItems",
+                pageProductos.getNumberOfElements()
+        );
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(response);
     }
 
     // ============================================
     // 2. CREAR PRODUCTO
     // ============================================
+
     @PostMapping("/admin/productos")
-    public ResponseEntity<?> crearProducto(@RequestBody Map<String, Object> payload) {
-        try {
-            Producto producto = new Producto();
-            producto.setNombre((String) payload.get("nombre"));
-            producto.setPrecio(new BigDecimal(payload.get("precio").toString()));
-            producto.setColor((String) payload.get("color"));
-            producto.setCategoria((String) payload.get("categoria"));
+    @Transactional
+    public ResponseEntity<Producto> crearProducto(
 
-            if (payload.get("descripcion") != null) {
-                producto.setDescripcion((String) payload.get("descripcion"));
-            }
+            @RequestBody Map<String, Object> payload
+    ) {
 
-            if (payload.get("tallas") != null) {
-                List<Map<String, Object>> tallasReq = (List<Map<String, Object>>) payload.get("tallas");
-                for (Map<String, Object> t : tallasReq) {
-                    String tallaNom = (String) t.get("talla");
-                    Integer stock = Integer.parseInt(t.get("stock").toString());
-                    producto.addTalla(tallaNom, stock);
-                }
-            }
+        Producto producto = new Producto();
 
-            Producto nuevo = productoRepository.save(producto);
-            return new ResponseEntity<>(nuevo, HttpStatus.CREATED);
-        } catch (Exception e) {
-            return new ResponseEntity<>(Map.of("error", "Error al crear: " + e.getMessage()),
-                    HttpStatus.INTERNAL_SERVER_ERROR);
+        aplicarDatosProducto(producto, payload);
+
+        if (payload.containsKey("tallas")) {
+
+            actualizarTallas(
+                    producto,
+                    payload.get("tallas")
+            );
         }
+
+        Producto productoGuardado =
+                productoRepository.saveAndFlush(producto);
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(productoGuardado);
     }
 
     // ============================================
     // 3. ACTUALIZAR PRODUCTO
     // ============================================
+
     @PutMapping("/admin/productos/{id}")
-    public ResponseEntity<?> actualizarProducto(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
-        return productoRepository.findById(id).map(p -> {
-            p.setNombre((String) payload.get("nombre"));
-            p.setPrecio(new BigDecimal(payload.get("precio").toString()));
-            p.setColor((String) payload.get("color"));
-            p.setCategoria((String) payload.get("categoria"));
+    @Transactional
+    public ResponseEntity<Producto> actualizarProducto(
 
-            if (payload.get("descripcion") != null) {
-                p.setDescripcion((String) payload.get("descripcion"));
-            }
+            @PathVariable("id") Long id,
 
-            p.getTallas().clear();
-            if (payload.get("tallas") != null) {
-                List<Map<String, Object>> tallasReq = (List<Map<String, Object>>) payload.get("tallas");
-                for (Map<String, Object> t : tallasReq) {
-                    p.addTalla((String) t.get("talla"), Integer.parseInt(t.get("stock").toString()));
-                }
-            }
+            @RequestBody Map<String, Object> payload
+    ) {
 
-            productoRepository.save(p);
-            return ResponseEntity.ok(p);
-        }).orElse(ResponseEntity.notFound().build());
+        Producto producto =
+                obtenerProductoBloqueado(id);
+
+        aplicarDatosProducto(producto, payload);
+
+        if (payload.containsKey("tallas")) {
+
+            actualizarTallas(
+                    producto,
+                    payload.get("tallas")
+            );
+        }
+
+        Producto productoActualizado =
+                productoRepository.saveAndFlush(producto);
+
+        return ResponseEntity.ok(productoActualizado);
     }
 
     // ============================================
     // 4. ELIMINAR PRODUCTO
     // ============================================
+
     @DeleteMapping("/admin/productos/{id}")
-    public ResponseEntity<?> eliminarProducto(@PathVariable Long id) {
-        return productoRepository.findById(id).map(p -> {
-            productoRepository.delete(p);
-            return ResponseEntity.ok().build();
-        }).orElse(ResponseEntity.notFound().build());
+    @Transactional
+    public ResponseEntity<Void> eliminarProducto(
+
+            @PathVariable("id") Long id
+    ) {
+
+        Producto producto =
+                obtenerProductoBloqueado(id);
+
+        productoRepository.delete(producto);
+
+        return ResponseEntity.ok().build();
     }
 
     // ============================================
-    // 5. SUBIR FOTOS A CLOUDINARY (1 o 2 fotos)
+    // 5. SUBIR FOTOS A CLOUDINARY
     // ============================================
+
     @PostMapping("/admin/productos/{id}/upload")
-    public ResponseEntity<?> subirFoto(
-            @PathVariable Long id,
-            @RequestParam(value = "archivo", required = false) MultipartFile archivo,
-            @RequestParam(value = "archivo2", required = false) MultipartFile archivo2) {
+    @Transactional(rollbackFor = Exception.class)
+    public ResponseEntity<Map<String, Object>> subirFoto(
 
-        try {
-            Optional<Producto> productoOpt = productoRepository.findById(id);
-            if (productoOpt.isEmpty()) {
-                return new ResponseEntity<>(Map.of("error", "Producto no encontrado"), HttpStatus.NOT_FOUND);
-            }
+            @PathVariable("id") Long id,
 
-            if ((archivo == null || archivo.isEmpty()) && (archivo2 == null || archivo2.isEmpty())) {
-                return new ResponseEntity<>(Map.of("error", "Debes enviar al menos un archivo"), HttpStatus.BAD_REQUEST);
-            }
+            @RequestParam(
+                    name = "archivo",
+                    required = false
+            ) MultipartFile archivo,
 
-            Producto producto = productoOpt.get();
-            Map<String, Object> responseData = new HashMap<>();
-            responseData.put("mensaje", "Proceso de fotos finalizado");
+            @RequestParam(
+                    name = "archivo2",
+                    required = false
+            ) MultipartFile archivo2
 
-            // --- PROCESAR FOTO 1 (Principal) ---
-            if (archivo != null && !archivo.isEmpty()) {
-                Map<?, ?> result = cloudinaryService.upload(archivo);
-                String urlImagen = (String) result.get("secure_url");
+    ) throws IOException {
 
-                ProductoFoto foto = producto.getFoto();
-                if (foto == null) foto = new ProductoFoto();
+        if ((archivo == null || archivo.isEmpty())
 
-                foto.setRuta(urlImagen);
-                foto.setNombreArchivo(archivo.getOriginalFilename());
-                producto.setFoto(foto);
-                
-                responseData.put("urlFoto1", urlImagen);
-            }
+                && (archivo2 == null || archivo2.isEmpty())) {
 
-            // --- PROCESAR FOTO 2 (Secundaria y opcional) ---
-            if (archivo2 != null && !archivo2.isEmpty()) {
-                Map<?, ?> result = cloudinaryService.upload(archivo2);
-                String urlImagen2 = (String) result.get("secure_url");
-
-                ProductoFoto foto2 = producto.getFoto2();
-                if (foto2 == null) foto2 = new ProductoFoto();
-
-                foto2.setRuta(urlImagen2);
-                foto2.setNombreArchivo(archivo2.getOriginalFilename());
-                producto.setFoto2(foto2);
-
-                responseData.put("urlFoto2", urlImagen2);
-            }
-
-            productoRepository.save(producto);
-            responseData.put("producto", producto);
-
-            return new ResponseEntity<>(responseData, HttpStatus.CREATED);
-
-        } catch (IOException e) {
-            return new ResponseEntity<>(Map.of("error", "Error de E/S: " + e.getMessage()), HttpStatus.INTERNAL_SERVER_ERROR);
-        } catch (Exception e) {
-            return new ResponseEntity<>(Map.of("error", "Error general: " + e.getMessage()), HttpStatus.INTERNAL_SERVER_ERROR);
+            throw invalido(
+                    "Debes enviar al menos una fotografía."
+            );
         }
+
+        Producto producto =
+                obtenerProductoBloqueado(id);
+
+        Map<String, Object> respuesta =
+                new HashMap<>();
+
+        respuesta.put(
+                "mensaje",
+                "Fotografías procesadas correctamente."
+        );
+
+        // Fotografia principal.
+
+        if (archivo != null && !archivo.isEmpty()) {
+
+            Map<?, ?> resultado =
+                    cloudinaryService.upload(archivo);
+
+            String urlImagen =
+                    obtenerUrlImagen(resultado);
+
+            ProductoFoto foto = producto.getFoto();
+
+            if (foto == null) {
+                foto = new ProductoFoto();
+            }
+
+            foto.setRuta(urlImagen);
+
+            foto.setNombreArchivo(
+                    archivo.getOriginalFilename()
+            );
+
+            producto.setFoto(foto);
+
+            respuesta.put("urlFoto1", urlImagen);
+        }
+
+        // Segunda fotografia.
+
+        if (archivo2 != null && !archivo2.isEmpty()) {
+
+            Map<?, ?> resultado =
+                    cloudinaryService.upload(archivo2);
+
+            String urlImagen2 =
+                    obtenerUrlImagen(resultado);
+
+            ProductoFoto foto2 = producto.getFoto2();
+
+            if (foto2 == null) {
+                foto2 = new ProductoFoto();
+            }
+
+            foto2.setRuta(urlImagen2);
+
+            foto2.setNombreArchivo(
+                    archivo2.getOriginalFilename()
+            );
+
+            producto.setFoto2(foto2);
+
+            respuesta.put("urlFoto2", urlImagen2);
+        }
+
+        Producto productoGuardado =
+                productoRepository.saveAndFlush(producto);
+
+        respuesta.put("producto", productoGuardado);
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(respuesta);
     }
 
     // ============================================
-    // 6. NOTIFICAR COMPRA (CON ASUNTO ÚNICO)
+    // 6. DESCONTAR INVENTARIO PARA VENTAS FISICAS
+    // LECTOR QR - EXCLUSIVO DEL ADMINISTRADOR
     // ============================================
+
+    @PostMapping("/admin/productos/descontar-stock")
+    @Transactional
+    public ResponseEntity<Map<String, Object>>
+            descontarStock(
+
+                    @RequestParam("productoId")
+                    Long productoId,
+
+                    @RequestParam("talla")
+                    String talla,
+
+                    @RequestParam(
+                            name = "cantidad",
+                            defaultValue = "1"
+                    ) Integer cantidad
+            ) {
+
+        if (cantidad == null || cantidad <= 0) {
+            throw invalido("Cantidad inválida.");
+        }
+
+        if (talla == null || talla.isBlank()) {
+            throw invalido("Talla inválida.");
+        }
+
+        Producto producto =
+                obtenerProductoBloqueado(productoId);
+
+        String tallaBuscada = normalizarTalla(talla);
+
+        List<ProductoTalla> coincidencias =
+                producto.getTallas()
+
+                        .stream()
+
+                        .filter(item ->
+
+                                item.getTalla() != null
+
+                                && normalizarTalla(
+                                        item.getTalla()
+                                ).equals(tallaBuscada)
+                        )
+
+                        .toList();
+
+        if (coincidencias.isEmpty()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Talla no encontrada."
+            );
+        }
+
+        if (coincidencias.size() != 1) {
+
+            throw conflicto(
+                    "La talla está duplicada en el producto."
+            );
+        }
+
+        ProductoTalla tallaProducto =
+                coincidencias.get(0);
+
+        Integer stockActual =
+                tallaProducto.getStock();
+
+        if (stockActual == null
+                || stockActual < cantidad) {
+
+            throw conflicto(
+
+                    "No hay existencias suficientes de "
+
+                    + producto.getNombre()
+
+                    + ", talla "
+
+                    + tallaProducto.getTalla()
+            );
+        }
+
+        int nuevoStock = stockActual - cantidad;
+
+        tallaProducto.setStock(nuevoStock);
+
+        productoRepository.saveAndFlush(producto);
+
+        return ResponseEntity.ok(
+
+                Map.of(
+
+                        "mensaje",
+                        "Venta física registrada correctamente.",
+
+                        "productoId",
+                        producto.getId(),
+
+                        "nombre",
+                        producto.getNombre(),
+
+                        "talla",
+                        tallaProducto.getTalla(),
+
+                        "cantidad",
+                        cantidad,
+
+                        "stock",
+                        nuevoStock
+                )
+        );
+    }
+
+    // ============================================
+    // 7. DESACTIVAR ANTIGUO SISTEMA DE PEDIDOS
+    // ============================================
+
     @PostMapping("/productos/notificar-compra")
-    public ResponseEntity<?> notificarCompra(@RequestBody List<Map<String, Object>> carrito) {
-        try {
-            StringBuilder listaProd = new StringBuilder();
-            StringBuilder links = new StringBuilder();
-            String baseUrl = "https://backendtienda-yx56.onrender.com";
+    public ResponseEntity<Map<String, String>>
+            notificacionAnterior() {
 
-            for (Map<String, Object> item : carrito) {
-                if (item.get("id") == null)
-                    continue;
+        return ResponseEntity
 
-                Long idProd = Long.parseLong(item.get("id").toString());
-                String nombre = (String) item.get("nombre");
-                String talla = (String) item.get("talla");
-                Integer cantidad = item.get("cantidad") != null ? Integer.parseInt(item.get("cantidad").toString()) : 1;
+                .status(HttpStatus.GONE)
 
-                String tallaEncoded = URLEncoder.encode(talla, StandardCharsets.UTF_8);
+                .body(
 
-                listaProd.append("- ").append(nombre)
-                        .append(" (Talla: ").append(talla)
-                        .append(") x").append(cantidad).append("\n");
+                        Map.of(
 
-                String linkDeduccion = baseUrl + "/api/admin/productos/descontar-stock?productoId=" + idProd + "&talla="
-                        + tallaEncoded + "&cantidad=" + cantidad;
+                                "mensaje",
 
-                links.append("<div style='margin-bottom: 15px; border-bottom: 1px solid #eee; padding-bottom: 10px;'>")
-                        .append("<p><strong>Producto:</strong> ").append(nombre)
-                        .append(" | <strong>Talla:</strong> ").append(talla)
-                        .append(" | <strong>Cantidad:</strong> ").append(cantidad).append("</p>")
-                        .append("<a href='").append(linkDeduccion)
-                        .append("' style='background-color: #d9534f; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px; font-weight: bold;'>")
-                        .append("🔻 Confirmar y Descontar ").append(cantidad).append(" ud.</a>")
-                        .append("</div>");
-            }
-
-            String time = new SimpleDateFormat("HH:mm:ss").format(new Date());
-            String asunto = "🛍️ Nuevo Pedido [" + time + "] - Confirmación de Stock";
-
-            emailService.enviarNotificacionAdmin(asunto, listaProd.toString(), links.toString());
-
-            return ResponseEntity.ok(Map.of("mensaje", "Notificación enviada al administrador"));
-        } catch (Exception e) {
-            e.printStackTrace();
-            return new ResponseEntity<>(Map.of("error", "Error al procesar la notificación: " + e.getMessage()),
-                    HttpStatus.INTERNAL_SERVER_ERROR);
-        }
+                                "Este método de pedidos ya no está "
+                                + "disponible. Utilice /api/pedidos."
+                        )
+                );
     }
 
     // ============================================
-    // 7. DESCONTAR STOCK
+    // 8. VERIFICAR AUTENTICACION DEL ADMINISTRADOR
     // ============================================
-    @GetMapping("/admin/productos/descontar-stock")
-    public ResponseEntity<String> descontarStock(
-            @RequestParam Long productoId,
-            @RequestParam String talla,
-            @RequestParam Integer cantidad) {
 
-        Optional<Producto> optProd = productoRepository.findById(productoId);
+    @GetMapping("/admin/auth-check")
+    public ResponseEntity<Map<String, Object>>
+            verificarAdministrador() {
 
-        if (optProd.isPresent()) {
-            Producto producto = optProd.get();
-            boolean modificado = false;
-            String tallaBuscada = talla.trim();
+        return ResponseEntity.ok(
 
-            for (ProductoTalla pt : producto.getTallas()) {
-                if (pt.getTalla().trim().equalsIgnoreCase(tallaBuscada)) {
-                    int nuevoStock = pt.getStock() - cantidad;
-                    pt.setStock(Math.max(0, nuevoStock));
-                    modificado = true;
-                    break;
-                }
-            }
+                Map.of(
 
-            if (modificado) {
-                productoRepository.save(producto);
+                        "autenticado", true,
 
-                String htmlResponse = "<html><body style='font-family: Arial; text-align: center; margin-top: 50px;'>"
-                        + "<h1 style='color: green; font-size: 50px;'>✅</h1>"
-                        + "<h2>Stock actualizado correctamente</h2>"
-                        + "<p>Se descontaron <strong>" + cantidad + "</strong> unidad(es) de:</p>"
-                        + "<h3>" + producto.getNombre() + " (Talla: " + tallaBuscada + ")</h3>"
-                        + "<button onclick='window.close()' style='padding: 10px 20px; cursor: pointer;'>Cerrar ventana</button>"
-                        + "</body></html>";
-
-                return ResponseEntity.ok(htmlResponse);
-            } else {
-                return ResponseEntity.badRequest()
-                        .body("<html><body><h1>❌ Error: Talla no encontrada</h1></body></html>");
-            }
-        }
-        return ResponseEntity.notFound().build();
+                        "rol", "ADMIN"
+                )
+        );
     }
 
     // ============================================
-    // 8. PING (VERIFICACIÓN DE ESTADO DEL SERVIDOR)
+    // 9. VERIFICAR ESTADO DEL BACKEND
     // ============================================
+
     @GetMapping("/public/ping")
     public ResponseEntity<String> ping() {
-        return new ResponseEntity<>("Pong - Server is up", HttpStatus.OK);
+
+        return ResponseEntity.ok(
+                "Pong - Server is up"
+        );
+    }
+
+    // ============================================
+    // 10. OBTENER PRODUCTO BLOQUEADO
+    // ============================================
+
+    private Producto obtenerProductoBloqueado(Long id) {
+
+        if (id == null || id <= 0) {
+
+            throw invalido(
+                    "Identificador de producto inválido."
+            );
+        }
+
+        return productoRepository
+
+                .buscarParaActualizar(id)
+
+                .orElseThrow(() ->
+
+                        new ResponseStatusException(
+
+                                HttpStatus.NOT_FOUND,
+
+                                "Producto no encontrado."
+                        )
+                );
+    }
+
+    // ============================================
+    // 11. APLICAR DATOS DEL PRODUCTO
+    // ============================================
+
+    private void aplicarDatosProducto(
+
+            Producto producto,
+
+            Map<String, Object> payload
+    ) {
+
+        if (payload == null) {
+
+            throw invalido(
+                    "Datos del producto no disponibles."
+            );
+        }
+
+        producto.setNombre(
+
+                textoRequerido(
+
+                        payload.get("nombre"),
+
+                        "nombre",
+
+                        100
+                )
+        );
+
+        // El precio original siempre se almacena en USD.
+
+        producto.setPrecio(
+
+                obtenerPrecio(payload.get("precio"))
+        );
+
+        producto.setColor(
+
+                textoOpcional(
+
+                        payload.get("color"),
+
+                        "color",
+
+                        100
+                )
+        );
+
+        producto.setCategoria(
+
+                textoOpcional(
+
+                        payload.get("categoria"),
+
+                        "categoría",
+
+                        255
+                )
+        );
+
+        if (payload.containsKey("descripcion")) {
+
+            producto.setDescripcion(
+
+                    textoOpcional(
+
+                            payload.get("descripcion"),
+
+                            "descripción",
+
+                            1000
+                    )
+            );
+        }
+    }
+
+    // ============================================
+    // 12. ACTUALIZAR TALLAS Y EXISTENCIAS
+    // ============================================
+
+    private record TallaSolicitada(
+
+            String nombre,
+
+            int stock
+
+    ) {}
+
+    private void actualizarTallas(
+
+            Producto producto,
+
+            Object valorTallas
+    ) {
+
+        if (!(valorTallas instanceof List<?> lista)) {
+
+            throw invalido(
+                    "La lista de tallas no es válida."
+            );
+        }
+
+        Map<String, TallaSolicitada> solicitadas =
+                new LinkedHashMap<>();
+
+        for (Object elemento : lista) {
+
+            if (!(elemento instanceof Map<?, ?> datos)) {
+
+                throw invalido("Talla inválida.");
+            }
+
+            String nombre = textoRequerido(
+
+                    datos.get("talla"),
+
+                    "talla",
+
+                    20
+            );
+
+            int stock;
+
+            try {
+
+                stock = new BigDecimal(
+
+                        String.valueOf(datos.get("stock"))
+
+                ).intValueExact();
+
+            } catch (NumberFormatException
+                     | ArithmeticException e) {
+
+                throw invalido(
+                        "La cantidad de existencias no es válida."
+                );
+            }
+
+            if (stock < 0) {
+
+                throw invalido(
+                        "Las existencias no pueden ser negativas."
+                );
+            }
+
+            String clave = normalizarTalla(nombre);
+
+            if (solicitadas.containsKey(clave)) {
+
+                throw invalido(
+
+                        "La talla "
+
+                        + nombre
+
+                        + " está duplicada."
+                );
+            }
+
+            solicitadas.put(
+
+                    clave,
+
+                    new TallaSolicitada(nombre, stock)
+            );
+        }
+
+        List<ProductoTalla> existentes =
+                new ArrayList<>(producto.getTallas());
+
+        Set<String> clavesExistentes =
+                new HashSet<>();
+
+        // Verificar tallas existentes duplicadas.
+
+        for (ProductoTalla existente : existentes) {
+
+            String clave =
+
+                    normalizarTalla(existente.getTalla());
+
+            if (!clavesExistentes.add(clave)) {
+
+                throw conflicto(
+
+                        "El producto contiene tallas duplicadas."
+                );
+            }
+        }
+
+        // Conservar los registros existentes.
+
+        for (ProductoTalla existente : existentes) {
+
+            String clave =
+
+                    normalizarTalla(existente.getTalla());
+
+            TallaSolicitada solicitada =
+                    solicitadas.remove(clave);
+
+            if (solicitada == null) {
+
+                producto.removeTalla(existente);
+
+            } else {
+
+                existente.setTalla(solicitada.nombre());
+
+                existente.setStock(solicitada.stock());
+            }
+        }
+
+        // Agregar solamente las tallas nuevas.
+
+        for (TallaSolicitada nueva : solicitadas.values()) {
+
+            producto.addTalla(
+
+                    nueva.nombre(),
+
+                    nueva.stock()
+            );
+        }
+    }
+
+    // ============================================
+    // 13. VALIDAR PRECIO EN USD
+    // ============================================
+
+    private BigDecimal obtenerPrecio(Object valor) {
+
+        if (valor == null) {
+
+            throw invalido("Debes indicar el precio.");
+        }
+
+        BigDecimal precio;
+
+        try {
+
+            precio = new BigDecimal(valor.toString())
+
+                    .setScale(
+                            2,
+                            RoundingMode.UNNECESSARY
+                    );
+
+        } catch (NumberFormatException
+                 | ArithmeticException e) {
+
+            throw invalido(
+
+                    "El precio indicado no es válido."
+            );
+        }
+
+        if (precio.signum() < 0
+
+                || precio.precision() > 10) {
+
+            throw invalido(
+
+                    "El precio está fuera del rango permitido."
+            );
+        }
+
+        return precio;
+    }
+
+    // ============================================
+    // 14. VALIDAR URL DE CLOUDINARY
+    // ============================================
+
+    private String obtenerUrlImagen(
+
+            Map<?, ?> resultado
+    ) {
+
+        Object url = resultado.get("secure_url");
+
+        if (!(url instanceof String ruta)
+
+                || ruta.isBlank()
+
+                || !ruta.startsWith("https://")
+
+                || ruta.length() > 500) {
+
+            throw new ResponseStatusException(
+
+                    HttpStatus.BAD_GATEWAY,
+
+                    "Cloudinary no devolvió una URL válida."
+            );
+        }
+
+        return ruta;
+    }
+
+    // ============================================
+    // 15. VALIDACIONES DE TEXTO
+    // ============================================
+
+    private static String normalizarTalla(String talla) {
+
+        return talla.strip()
+
+                .replaceAll("\\s+", " ")
+
+                .toLowerCase(Locale.ROOT);
+    }
+
+    private static String textoRequerido(
+
+            Object valor,
+
+            String campo,
+
+            int maximo
+    ) {
+
+        String texto =
+
+                textoOpcional(valor, campo, maximo);
+
+        if (texto == null) {
+
+            throw invalido(
+
+                    "Debes indicar " + campo + "."
+            );
+        }
+
+        return texto;
+    }
+
+    private static String textoOpcional(
+
+            Object valor,
+
+            String campo,
+
+            int maximo
+    ) {
+
+        if (valor == null) {
+            return null;
+        }
+
+        if (!(valor instanceof String texto)) {
+
+            throw invalido(
+
+                    "Valor inválido para " + campo + "."
+            );
+        }
+
+        texto = texto.strip();
+
+        if (texto.isEmpty()) {
+            return null;
+        }
+
+        if (texto.length() > maximo
+
+                || texto.indexOf(0) >= 0) {
+
+            throw invalido(
+
+                    "Valor inválido para " + campo + "."
+            );
+        }
+
+        return texto;
+    }
+
+    // ============================================
+    // 16. GESTIONAR ERRORES
+    // ============================================
+
+    private static ResponseStatusException invalido(
+
+            String mensaje
+    ) {
+
+        return new ResponseStatusException(
+
+                HttpStatus.BAD_REQUEST,
+
+                mensaje
+        );
+    }
+
+    private static ResponseStatusException conflicto(
+
+            String mensaje
+    ) {
+
+        return new ResponseStatusException(
+
+                HttpStatus.CONFLICT,
+
+                mensaje
+        );
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>>
+            gestionarError(
+
+                    ResponseStatusException exception
+            ) {
+
+        String mensaje = exception.getReason() == null
+
+                ? "No se pudo completar la operación."
+
+                : exception.getReason();
+
+        return ResponseEntity
+
+                .status(exception.getStatusCode())
+
+                .body(Map.of("mensaje", mensaje));
+    }
+
+    @ExceptionHandler(IOException.class)
+    public ResponseEntity<Map<String, String>>
+            gestionarErrorImagen(IOException exception) {
+
+        return ResponseEntity
+
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+
+                .body(
+
+                        Map.of(
+
+                                "mensaje",
+
+                                "No se pudo subir la fotografía."
+                        )
+                );
     }
 }

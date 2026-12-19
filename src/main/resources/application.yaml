@@ -1,26 +1,29 @@
 spring:
   application:
     name: gestion-clientes-backend
-  
+
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/gestion_clientes_spring_boot}
-    username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:anyelin}
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+
     hikari:
       maximum-pool-size: 10
       minimum-idle: 5
       connection-timeout: 30000
       idle-timeout: 600000
       max-lifetime: 1800000
-  
+
   jpa:
     hibernate:
       ddl-auto: validate
+
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: true
+
     show-sql: false
 
   servlet:
@@ -28,7 +31,6 @@ spring:
       max-file-size: 10MB
       max-request-size: 10MB
 
-# Nueva configuración para evitar el bloqueo de puertos
 resend:
   api:
     key: ${RESEND_API_KEY}
@@ -39,9 +41,7 @@ server:
 uploads:
   directory: uploads
 
-# --- AQUÍ ESTÁ EL CAMBIO ---
-# Mapeamos las variables de entorno de Render a propiedades de Spring
 security:
   admin:
-    username: ${APP_ADMIN_USERNAME}      
-    password: ${APP_ADMIN_PASSWORD}   
+    username: ${APP_ADMIN_USERNAME}
+    password: ${APP_ADMIN_PASSWORD}
