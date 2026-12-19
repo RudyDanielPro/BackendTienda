@@ -48,8 +48,8 @@ public class ProductoController {
     }
 
     // ============================================
-    // 1. LISTAR PRODUCTOS PAGINADOS
-    // PRECIOS EN USD Y CUP
+    // 1. LISTAR PRODUCTOS PARA EL CATALOGO PUBLICO
+    // SOLO PRODUCTOS CON EXISTENCIAS
     // ============================================
 
     @GetMapping("/productos")
@@ -63,26 +63,91 @@ public class ProductoController {
                     ) int page
             ) {
 
+        return listarProductosPorStock(
+                page, "DISPONIBLES"
+        );
+    }
+
+    // ============================================
+    // LISTAR PRODUCTOS PARA EL ADMINISTRADOR
+    // TODOS, DISPONIBLES O AGOTADOS
+    // ============================================
+
+    @GetMapping("/admin/productos")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>>
+            listarProductosAdmin(
+
+                    @RequestParam(
+                            name = "page",
+                            defaultValue = "0"
+                    ) int page,
+
+                    @RequestParam(
+                            name = "stock",
+                            defaultValue = "TODOS"
+                    ) String stock
+            ) {
+
+        String filtro = stock.trim()
+                .toUpperCase(Locale.ROOT);
+
+        if (!"TODOS".equals(filtro)
+                && !"DISPONIBLES".equals(filtro)
+                && !"AGOTADOS".equals(filtro)) {
+
+            throw invalido(
+                    "Filtro de existencias inválido."
+            );
+        }
+
+        return listarProductosPorStock(page, filtro);
+    }
+
+    // ============================================
+    // PAGINACION Y PRECIOS COMPARTIDOS
+    // ============================================
+
+    private ResponseEntity<Map<String, Object>>
+            listarProductosPorStock(
+                    int page,
+                    String filtro
+            ) {
+
         if (page < 0) {
             throw invalido("Página inválida.");
         }
 
         int size = 10;
 
-        // Obtener la tasa de cambio vigente.
+        PageRequest paginacion = PageRequest.of(
+                page,
+                size,
+                Sort.by("id").ascending()
+        );
 
+        // Filtrar antes de paginar para mantener
+        // correctamente el total de productos.
+        Page<Producto> pageProductos = switch (filtro) {
+            case "DISPONIBLES" ->
+                    productoRepository.buscarDisponibles(
+                            paginacion
+                    );
+            case "AGOTADOS" ->
+                    productoRepository.buscarAgotados(
+                            paginacion
+                    );
+            case "TODOS" ->
+                    productoRepository.findAll(paginacion);
+            default ->
+                    throw invalido(
+                            "Filtro de existencias inválido."
+                    );
+        };
+
+        // Obtener la tasa de cambio vigente.
         TasaCambioService.TasaCambioDTO tasaActual =
                 tasaCambioService.consultar();
-
-        Page<Producto> pageProductos =
-                productoRepository.findAll(
-
-                        PageRequest.of(
-                                page,
-                                size,
-                                Sort.by("id").ascending()
-                        )
-                );
 
         List<Map<String, Object>> productos =
                 new ArrayList<>();
