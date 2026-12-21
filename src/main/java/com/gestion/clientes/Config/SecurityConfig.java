@@ -98,8 +98,26 @@ public class SecurityConfig {
                                 "/**"
                         ).permitAll()
 
-                        // Exclusivo del administrador.
-                        // Incluye vales, estadisticas e inventario.
+                        // =================================
+                        // REDIRECCION DE LOS QR ANTIGUOS
+                        // =================================
+
+                        // Solo permite abrir el enlace.
+                        // No modifica el inventario.
+                        // Debe estar antes de /api/admin/**.
+
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/admin/productos/descontar-stock"
+                        ).permitAll()
+
+                        // =================================
+                        // EXCLUSIVO DEL ADMINISTRADOR
+                        // =================================
+
+                        // Incluye vales, estadisticas,
+                        // consultas QR y movimientos
+                        // del inventario.
 
                         .requestMatchers(
                                 "/api/admin/**"
@@ -134,7 +152,7 @@ public class SecurityConfig {
                         ).permitAll()
 
                         // =================================
-                        // NUEVA BUSQUEDA DE DIRECCIONES
+                        // BUSQUEDA DE DIRECCIONES
                         // =================================
 
                         .requestMatchers(
