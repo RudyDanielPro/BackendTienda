@@ -1,5 +1,6 @@
 package com.gestion.clientes.Controladores;
 
+import com.gestion.clientes.Entidades.MovimientoInventarioQr;
 import com.gestion.clientes.Entidades.Producto;
 import com.gestion.clientes.Entidades.ProductoFoto;
 import com.gestion.clientes.Entidades.ProductoTalla;
@@ -7,6 +8,7 @@ import com.gestion.clientes.Entidades.ProductoTalla;
 import com.gestion.clientes.Repositorios.ProductoRepository;
 
 import com.gestion.clientes.Servicios.CloudinaryService;
+import com.gestion.clientes.Servicios.MovimientoInventarioQrService;
 import com.gestion.clientes.Servicios.TasaCambioService;
 
 import org.springframework.data.domain.Page;
@@ -35,70 +37,51 @@ public class ProductoController {
     private final ProductoRepository productoRepository;
     private final CloudinaryService cloudinaryService;
     private final TasaCambioService tasaCambioService;
+    private final MovimientoInventarioQrService movimientoQrService;
 
     public ProductoController(
             ProductoRepository productoRepository,
             CloudinaryService cloudinaryService,
-            TasaCambioService tasaCambioService
+            TasaCambioService tasaCambioService,
+            MovimientoInventarioQrService movimientoQrService
     ) {
-
         this.productoRepository = productoRepository;
         this.cloudinaryService = cloudinaryService;
         this.tasaCambioService = tasaCambioService;
+        this.movimientoQrService = movimientoQrService;
     }
 
     // ============================================
-    // 1. LISTAR PRODUCTOS PARA EL CATALOGO PUBLICO
+    // 1. CATALOGO PUBLICO
     // SOLO PRODUCTOS CON EXISTENCIAS
     // ============================================
 
     @GetMapping("/productos")
     @Transactional(readOnly = true)
-    public ResponseEntity<Map<String, Object>>
-            listarProductosPaginados(
-
-                    @RequestParam(
-                            name = "page",
-                            defaultValue = "0"
-                    ) int page
-            ) {
-
-        return listarProductosPorStock(
-                page, "DISPONIBLES"
-        );
+    public ResponseEntity<Map<String, Object>> listarProductosPaginados(
+            @RequestParam(name = "page", defaultValue = "0") int page
+    ) {
+        return listarProductosPorStock(page, "DISPONIBLES");
     }
 
     // ============================================
     // LISTAR PRODUCTOS PARA EL ADMINISTRADOR
-    // TODOS, DISPONIBLES O AGOTADOS
     // ============================================
 
     @GetMapping("/admin/productos")
     @Transactional(readOnly = true)
-    public ResponseEntity<Map<String, Object>>
-            listarProductosAdmin(
+    public ResponseEntity<Map<String, Object>> listarProductosAdmin(
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "stock", defaultValue = "TODOS") String stock
+    ) {
 
-                    @RequestParam(
-                            name = "page",
-                            defaultValue = "0"
-                    ) int page,
-
-                    @RequestParam(
-                            name = "stock",
-                            defaultValue = "TODOS"
-                    ) String stock
-            ) {
-
-        String filtro = stock.trim()
-                .toUpperCase(Locale.ROOT);
+        String filtro = stock.trim().toUpperCase(Locale.ROOT);
 
         if (!"TODOS".equals(filtro)
                 && !"DISPONIBLES".equals(filtro)
                 && !"AGOTADOS".equals(filtro)) {
 
-            throw invalido(
-                    "Filtro de existencias inválido."
-            );
+            throw invalido("Filtro de existencias inválido.");
         }
 
         return listarProductosPorStock(page, filtro);
@@ -108,11 +91,10 @@ public class ProductoController {
     // PAGINACION Y PRECIOS COMPARTIDOS
     // ============================================
 
-    private ResponseEntity<Map<String, Object>>
-            listarProductosPorStock(
-                    int page,
-                    String filtro
-            ) {
+    private ResponseEntity<Map<String, Object>> listarProductosPorStock(
+            int page,
+            String filtro
+    ) {
 
         if (page < 0) {
             throw invalido("Página inválida.");
@@ -126,75 +108,50 @@ public class ProductoController {
                 Sort.by("id").ascending()
         );
 
-        // Filtrar antes de paginar para mantener
-        // correctamente el total de productos.
         Page<Producto> pageProductos = switch (filtro) {
+
             case "DISPONIBLES" ->
-                    productoRepository.buscarDisponibles(
-                            paginacion
-                    );
+                    productoRepository.buscarDisponibles(paginacion);
+
             case "AGOTADOS" ->
-                    productoRepository.buscarAgotados(
-                            paginacion
-                    );
+                    productoRepository.buscarAgotados(paginacion);
+
             case "TODOS" ->
                     productoRepository.findAll(paginacion);
+
             default ->
-                    throw invalido(
-                            "Filtro de existencias inválido."
-                    );
+                    throw invalido("Filtro de existencias inválido.");
         };
 
-        // Obtener la tasa de cambio vigente.
         TasaCambioService.TasaCambioDTO tasaActual =
                 tasaCambioService.consultar();
 
-        List<Map<String, Object>> productos =
-                new ArrayList<>();
+        List<Map<String, Object>> productos = new ArrayList<>();
 
         for (Producto producto : pageProductos.getContent()) {
 
-            Map<String, Object> datos =
-                    new LinkedHashMap<>();
+            Map<String, Object> datos = new LinkedHashMap<>();
 
             datos.put("id", producto.getId());
-
             datos.put("nombre", producto.getNombre());
-
             datos.put("precio", producto.getPrecio());
-
             datos.put("color", producto.getColor());
-
             datos.put("categoria", producto.getCategoria());
-
             datos.put("descripcion", producto.getDescripcion());
-
-            datos.put(
-                    "tallas",
-                    new ArrayList<>(producto.getTallas())
-            );
-
+            datos.put("tallas", new ArrayList<>(producto.getTallas()));
             datos.put("foto", producto.getFoto());
-
             datos.put("foto2", producto.getFoto2());
-
-            // Calcular precio en CUP.
 
             BigDecimal precioCup = null;
 
             if (tasaActual.configurada()
-
                     && producto.getPrecio() != null
-
                     && producto.getPrecio().signum() >= 0) {
 
-                precioCup =
-                        tasaCambioService.convertirUsdACup(
-
-                                producto.getPrecio(),
-
-                                tasaActual.cupPorUsd()
-                        );
+                precioCup = tasaCambioService.convertirUsdACup(
+                        producto.getPrecio(),
+                        tasaActual.cupPorUsd()
+                );
             }
 
             datos.put("precioCup", precioCup);
@@ -202,12 +159,11 @@ public class ProductoController {
             productos.add(datos);
         }
 
-        Map<String, Object> response =
-                new LinkedHashMap<>();
+        Map<String, Object> response = new LinkedHashMap<>();
 
         response.put("content", productos);
 
-        // Informacion de la tasa para el catalogo.
+        // Informacion de la tasa de cambio.
 
         response.put(
                 "tasaCambioConfigurada",
@@ -226,53 +182,22 @@ public class ProductoController {
 
         // Informacion de paginacion.
 
-        response.put(
-                "pageNumber",
-                pageProductos.getNumber()
-        );
-
-        response.put(
-                "pageSize",
-                pageProductos.getSize()
-        );
-
-        response.put(
-                "totalElements",
-                pageProductos.getTotalElements()
-        );
-
-        response.put(
-                "totalPages",
-                pageProductos.getTotalPages()
-        );
-
-        response.put(
-                "last",
-                pageProductos.isLast()
-        );
-
-        response.put(
-                "first",
-                pageProductos.isFirst()
-        );
-
-        response.put(
-                "empty",
-                pageProductos.isEmpty()
-        );
+        response.put("pageNumber", pageProductos.getNumber());
+        response.put("pageSize", pageProductos.getSize());
+        response.put("totalElements", pageProductos.getTotalElements());
+        response.put("totalPages", pageProductos.getTotalPages());
+        response.put("last", pageProductos.isLast());
+        response.put("first", pageProductos.isFirst());
+        response.put("empty", pageProductos.isEmpty());
 
         response.put(
                 "nextPage",
-                pageProductos.isLast()
-                        ? null
-                        : page + 1
+                pageProductos.isLast() ? null : page + 1
         );
 
         response.put(
                 "previousPage",
-                pageProductos.isFirst()
-                        ? null
-                        : page - 1
+                pageProductos.isFirst() ? null : page - 1
         );
 
         response.put(
@@ -292,7 +217,6 @@ public class ProductoController {
     @PostMapping("/admin/productos")
     @Transactional
     public ResponseEntity<Producto> crearProducto(
-
             @RequestBody Map<String, Object> payload
     ) {
 
@@ -301,11 +225,7 @@ public class ProductoController {
         aplicarDatosProducto(producto, payload);
 
         if (payload.containsKey("tallas")) {
-
-            actualizarTallas(
-                    producto,
-                    payload.get("tallas")
-            );
+            actualizarTallas(producto, payload.get("tallas"));
         }
 
         Producto productoGuardado =
@@ -323,23 +243,16 @@ public class ProductoController {
     @PutMapping("/admin/productos/{id}")
     @Transactional
     public ResponseEntity<Producto> actualizarProducto(
-
             @PathVariable("id") Long id,
-
             @RequestBody Map<String, Object> payload
     ) {
 
-        Producto producto =
-                obtenerProductoBloqueado(id);
+        Producto producto = obtenerProductoBloqueado(id);
 
         aplicarDatosProducto(producto, payload);
 
         if (payload.containsKey("tallas")) {
-
-            actualizarTallas(
-                    producto,
-                    payload.get("tallas")
-            );
+            actualizarTallas(producto, payload.get("tallas"));
         }
 
         Producto productoActualizado =
@@ -355,12 +268,10 @@ public class ProductoController {
     @DeleteMapping("/admin/productos/{id}")
     @Transactional
     public ResponseEntity<Void> eliminarProducto(
-
             @PathVariable("id") Long id
     ) {
 
-        Producto producto =
-                obtenerProductoBloqueado(id);
+        Producto producto = obtenerProductoBloqueado(id);
 
         productoRepository.delete(producto);
 
@@ -374,35 +285,25 @@ public class ProductoController {
     @PostMapping("/admin/productos/{id}/upload")
     @Transactional(rollbackFor = Exception.class)
     public ResponseEntity<Map<String, Object>> subirFoto(
-
             @PathVariable("id") Long id,
 
-            @RequestParam(
-                    name = "archivo",
-                    required = false
-            ) MultipartFile archivo,
+            @RequestParam(name = "archivo", required = false)
+            MultipartFile archivo,
 
-            @RequestParam(
-                    name = "archivo2",
-                    required = false
-            ) MultipartFile archivo2
+            @RequestParam(name = "archivo2", required = false)
+            MultipartFile archivo2
 
     ) throws IOException {
 
         if ((archivo == null || archivo.isEmpty())
-
                 && (archivo2 == null || archivo2.isEmpty())) {
 
-            throw invalido(
-                    "Debes enviar al menos una fotografía."
-            );
+            throw invalido("Debes enviar al menos una fotografía.");
         }
 
-        Producto producto =
-                obtenerProductoBloqueado(id);
+        Producto producto = obtenerProductoBloqueado(id);
 
-        Map<String, Object> respuesta =
-                new HashMap<>();
+        Map<String, Object> respuesta = new HashMap<>();
 
         respuesta.put(
                 "mensaje",
@@ -413,11 +314,9 @@ public class ProductoController {
 
         if (archivo != null && !archivo.isEmpty()) {
 
-            Map<?, ?> resultado =
-                    cloudinaryService.upload(archivo);
+            Map<?, ?> resultado = cloudinaryService.upload(archivo);
 
-            String urlImagen =
-                    obtenerUrlImagen(resultado);
+            String urlImagen = obtenerUrlImagen(resultado);
 
             ProductoFoto foto = producto.getFoto();
 
@@ -426,10 +325,7 @@ public class ProductoController {
             }
 
             foto.setRuta(urlImagen);
-
-            foto.setNombreArchivo(
-                    archivo.getOriginalFilename()
-            );
+            foto.setNombreArchivo(archivo.getOriginalFilename());
 
             producto.setFoto(foto);
 
@@ -440,11 +336,9 @@ public class ProductoController {
 
         if (archivo2 != null && !archivo2.isEmpty()) {
 
-            Map<?, ?> resultado =
-                    cloudinaryService.upload(archivo2);
+            Map<?, ?> resultado = cloudinaryService.upload(archivo2);
 
-            String urlImagen2 =
-                    obtenerUrlImagen(resultado);
+            String urlImagen2 = obtenerUrlImagen(resultado);
 
             ProductoFoto foto2 = producto.getFoto2();
 
@@ -453,10 +347,7 @@ public class ProductoController {
             }
 
             foto2.setRuta(urlImagen2);
-
-            foto2.setNombreArchivo(
-                    archivo2.getOriginalFilename()
-            );
+            foto2.setNombreArchivo(archivo2.getOriginalFilename());
 
             producto.setFoto2(foto2);
 
@@ -474,55 +365,50 @@ public class ProductoController {
     }
 
     // ============================================
-    // 6. DESCONTAR INVENTARIO PARA VENTAS FISICAS
-    // LECTOR QR - EXCLUSIVO DEL ADMINISTRADOR
+    // 6. CONSULTAR PRODUCTO MEDIANTE QR
+    // NO MODIFICA EL INVENTARIO
     // ============================================
 
-    @PostMapping("/admin/productos/descontar-stock")
-    @Transactional
-    public ResponseEntity<Map<String, Object>>
-            descontarStock(
+    @GetMapping("/admin/productos/{id}/qr")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>> consultarProductoQr(
+            @PathVariable("id") Long id,
+            @RequestParam("talla") String talla
+    ) {
 
-                    @RequestParam("productoId")
-                    Long productoId,
-
-                    @RequestParam("talla")
-                    String talla,
-
-                    @RequestParam(
-                            name = "cantidad",
-                            defaultValue = "1"
-                    ) Integer cantidad
-            ) {
-
-        if (cantidad == null || cantidad <= 0) {
-            throw invalido("Cantidad inválida.");
+        if (id == null || id <= 0) {
+            throw invalido("Identificador de producto inválido.");
         }
 
-        if (talla == null || talla.isBlank()) {
+        if (talla == null
+                || talla.isBlank()
+                || talla.trim().length() > 20) {
+
             throw invalido("Talla inválida.");
         }
 
-        Producto producto =
-                obtenerProductoBloqueado(productoId);
+        // Se busca directamente el producto para permitir
+        // consultar tambien productos agotados.
 
-        String tallaBuscada = normalizarTalla(talla);
+        Producto producto = productoRepository.findById(id)
 
-        List<ProductoTalla> coincidencias =
-                producto.getTallas()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Producto no encontrado."
+                ));
 
-                        .stream()
+        List<ProductoTalla> coincidencias = producto.getTallas()
 
-                        .filter(item ->
+                .stream()
 
-                                item.getTalla() != null
+                .filter(t -> t.getTalla() != null
 
-                                && normalizarTalla(
-                                        item.getTalla()
-                                ).equals(tallaBuscada)
-                        )
+                        && t.getTalla().trim().toLowerCase(Locale.ROOT)
 
-                        .toList();
+                        .equals(talla.trim().toLowerCase(Locale.ROOT))
+                )
+
+                .toList();
 
         if (coincidencias.isEmpty()) {
 
@@ -534,217 +420,209 @@ public class ProductoController {
 
         if (coincidencias.size() != 1) {
 
+            throw conflicto("La talla está duplicada en el producto.");
+        }
+
+        ProductoTalla tallaProducto = coincidencias.get(0);
+
+        if (tallaProducto.getStock() == null
+                || tallaProducto.getStock() < 0) {
+
             throw conflicto(
-                    "La talla está duplicada en el producto."
+                    "Las existencias actuales del producto son inválidas."
             );
         }
 
-        ProductoTalla tallaProducto =
-                coincidencias.get(0);
+        Map<String, Object> respuesta = new LinkedHashMap<>();
 
-        Integer stockActual =
-                tallaProducto.getStock();
+        respuesta.put("productoId", producto.getId());
+        respuesta.put("nombre", producto.getNombre());
+        respuesta.put("talla", tallaProducto.getTalla());
+        respuesta.put("color", producto.getColor());
+        respuesta.put("precio", producto.getPrecio());
+        respuesta.put("stock", tallaProducto.getStock());
 
-        if (stockActual == null
-                || stockActual < cantidad) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(respuesta);
+    }
 
-            throw conflicto(
+    // ============================================
+    // 7. REGISTRAR VENTA O ENTRADA MEDIANTE QR
+    // EXCLUSIVO DEL ADMINISTRADOR
+    // ============================================
 
-                    "No hay existencias suficientes de "
+    @PostMapping("/admin/productos/movimiento-qr")
+    public ResponseEntity<MovimientoInventarioQrService.ResultadoMovimiento>
+            registrarMovimientoQr(
 
-                    + producto.getNombre()
+                    @RequestParam("productoId")
+                    Long productoId,
 
-                    + ", talla "
+                    @RequestParam("talla")
+                    String talla,
 
-                    + tallaProducto.getTalla()
-            );
-        }
+                    @RequestParam("cantidad")
+                    Integer cantidad,
 
-        int nuevoStock = stockActual - cantidad;
+                    @RequestParam("tipo")
+                    MovimientoInventarioQr.Tipo tipo,
 
-        tallaProducto.setStock(nuevoStock);
+                    @RequestParam("idSolicitud")
+                    UUID idSolicitud
 
-        productoRepository.saveAndFlush(producto);
+            ) {
 
         return ResponseEntity.ok(
 
-                Map.of(
-
-                        "mensaje",
-                        "Venta física registrada correctamente.",
-
-                        "productoId",
-                        producto.getId(),
-
-                        "nombre",
-                        producto.getNombre(),
-
-                        "talla",
-                        tallaProducto.getTalla(),
-
-                        "cantidad",
+                movimientoQrService.registrar(
+                        productoId,
+                        talla,
                         cantidad,
-
-                        "stock",
-                        nuevoStock
+                        tipo,
+                        idSolicitud
                 )
         );
     }
 
     // ============================================
-    // 7. DESACTIVAR ANTIGUO SISTEMA DE PEDIDOS
+    // 8. COMPATIBILIDAD CON EL ESCANER ANTERIOR
+    // TAMBIEN REGISTRA LAS VENTAS FISICAS
+    // ============================================
+
+    @PostMapping("/admin/productos/descontar-stock")
+    public ResponseEntity<MovimientoInventarioQrService.ResultadoMovimiento>
+            descontarStock(
+
+                    @RequestParam("productoId")
+                    Long productoId,
+
+                    @RequestParam("talla")
+                    String talla,
+
+                    @RequestParam(name = "cantidad", defaultValue = "1")
+                    Integer cantidad,
+
+                    @RequestParam(name = "idSolicitud", required = false)
+                    UUID idSolicitud
+
+            ) {
+
+        UUID solicitud = idSolicitud == null
+                ? UUID.randomUUID()
+                : idSolicitud;
+
+        return ResponseEntity.ok(
+
+                movimientoQrService.registrar(
+                        productoId,
+                        talla,
+                        cantidad,
+                        MovimientoInventarioQr.Tipo.VENTA,
+                        solicitud
+                )
+        );
+    }
+
+    // ============================================
+    // 9. DESACTIVAR ANTIGUO SISTEMA DE PEDIDOS
     // ============================================
 
     @PostMapping("/productos/notificar-compra")
-    public ResponseEntity<Map<String, String>>
-            notificacionAnterior() {
+    public ResponseEntity<Map<String, String>> notificacionAnterior() {
 
         return ResponseEntity
 
                 .status(HttpStatus.GONE)
 
-                .body(
-
-                        Map.of(
-
-                                "mensaje",
-
-                                "Este método de pedidos ya no está "
+                .body(Map.of(
+                        "mensaje",
+                        "Este método de pedidos ya no está "
                                 + "disponible. Utilice /api/pedidos."
-                        )
-                );
+                ));
     }
 
     // ============================================
-    // 8. VERIFICAR AUTENTICACION DEL ADMINISTRADOR
+    // 10. VERIFICAR AUTENTICACION DEL ADMIN
     // ============================================
 
     @GetMapping("/admin/auth-check")
-    public ResponseEntity<Map<String, Object>>
-            verificarAdministrador() {
+    public ResponseEntity<Map<String, Object>> verificarAdministrador() {
 
-        return ResponseEntity.ok(
-
-                Map.of(
-
-                        "autenticado", true,
-
-                        "rol", "ADMIN"
-                )
-        );
+        return ResponseEntity.ok(Map.of(
+                "autenticado", true,
+                "rol", "ADMIN"
+        ));
     }
 
     // ============================================
-    // 9. VERIFICAR ESTADO DEL BACKEND
+    // 11. VERIFICAR ESTADO DEL BACKEND
+    // UPTIMEROBOT
     // ============================================
 
     @GetMapping("/public/ping")
     public ResponseEntity<String> ping() {
 
-        return ResponseEntity.ok(
-                "Pong - Server is up"
-        );
+        return ResponseEntity.ok("Pong - Server is up");
     }
 
     // ============================================
-    // 10. OBTENER PRODUCTO BLOQUEADO
+    // 12. OBTENER PRODUCTO BLOQUEADO
     // ============================================
 
     private Producto obtenerProductoBloqueado(Long id) {
 
         if (id == null || id <= 0) {
 
-            throw invalido(
-                    "Identificador de producto inválido."
-            );
+            throw invalido("Identificador de producto inválido.");
         }
 
-        return productoRepository
+        return productoRepository.buscarParaActualizar(id)
 
-                .buscarParaActualizar(id)
-
-                .orElseThrow(() ->
-
-                        new ResponseStatusException(
-
-                                HttpStatus.NOT_FOUND,
-
-                                "Producto no encontrado."
-                        )
-                );
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Producto no encontrado."
+                ));
     }
 
     // ============================================
-    // 11. APLICAR DATOS DEL PRODUCTO
+    // 13. APLICAR DATOS DEL PRODUCTO
     // ============================================
 
     private void aplicarDatosProducto(
-
             Producto producto,
-
             Map<String, Object> payload
     ) {
 
         if (payload == null) {
 
-            throw invalido(
-                    "Datos del producto no disponibles."
-            );
+            throw invalido("Datos del producto no disponibles.");
         }
 
         producto.setNombre(
-
-                textoRequerido(
-
-                        payload.get("nombre"),
-
-                        "nombre",
-
-                        100
-                )
+                textoRequerido(payload.get("nombre"), "nombre", 100)
         );
 
-        // El precio original siempre se almacena en USD.
+        // El precio original se almacena en USD.
 
         producto.setPrecio(
-
                 obtenerPrecio(payload.get("precio"))
         );
 
         producto.setColor(
-
-                textoOpcional(
-
-                        payload.get("color"),
-
-                        "color",
-
-                        100
-                )
+                textoOpcional(payload.get("color"), "color", 100)
         );
 
         producto.setCategoria(
-
-                textoOpcional(
-
-                        payload.get("categoria"),
-
-                        "categoría",
-
-                        255
-                )
+                textoOpcional(payload.get("categoria"), "categoría", 255)
         );
 
         if (payload.containsKey("descripcion")) {
 
             producto.setDescripcion(
-
                     textoOpcional(
-
                             payload.get("descripcion"),
-
                             "descripción",
-
                             1000
                     )
             );
@@ -752,29 +630,22 @@ public class ProductoController {
     }
 
     // ============================================
-    // 12. ACTUALIZAR TALLAS Y EXISTENCIAS
+    // 14. ACTUALIZAR TALLAS Y EXISTENCIAS
     // ============================================
 
     private record TallaSolicitada(
-
             String nombre,
-
             int stock
-
     ) {}
 
     private void actualizarTallas(
-
             Producto producto,
-
             Object valorTallas
     ) {
 
         if (!(valorTallas instanceof List<?> lista)) {
 
-            throw invalido(
-                    "La lista de tallas no es válida."
-            );
+            throw invalido("La lista de tallas no es válida.");
         }
 
         Map<String, TallaSolicitada> solicitadas =
@@ -788,11 +659,8 @@ public class ProductoController {
             }
 
             String nombre = textoRequerido(
-
                     datos.get("talla"),
-
                     "talla",
-
                     20
             );
 
@@ -801,24 +669,17 @@ public class ProductoController {
             try {
 
                 stock = new BigDecimal(
-
                         String.valueOf(datos.get("stock"))
-
                 ).intValueExact();
 
-            } catch (NumberFormatException
-                     | ArithmeticException e) {
+            } catch (NumberFormatException | ArithmeticException e) {
 
-                throw invalido(
-                        "La cantidad de existencias no es válida."
-                );
+                throw invalido("La cantidad de existencias no es válida.");
             }
 
             if (stock < 0) {
 
-                throw invalido(
-                        "Las existencias no pueden ser negativas."
-                );
+                throw invalido("Las existencias no pueden ser negativas.");
             }
 
             String clave = normalizarTalla(nombre);
@@ -826,19 +687,12 @@ public class ProductoController {
             if (solicitadas.containsKey(clave)) {
 
                 throw invalido(
-
-                        "La talla "
-
-                        + nombre
-
-                        + " está duplicada."
+                        "La talla " + nombre + " está duplicada."
                 );
             }
 
             solicitadas.put(
-
                     clave,
-
                     new TallaSolicitada(nombre, stock)
             );
         }
@@ -846,21 +700,17 @@ public class ProductoController {
         List<ProductoTalla> existentes =
                 new ArrayList<>(producto.getTallas());
 
-        Set<String> clavesExistentes =
-                new HashSet<>();
+        Set<String> clavesExistentes = new HashSet<>();
 
         // Verificar tallas existentes duplicadas.
 
         for (ProductoTalla existente : existentes) {
 
-            String clave =
-
-                    normalizarTalla(existente.getTalla());
+            String clave = normalizarTalla(existente.getTalla());
 
             if (!clavesExistentes.add(clave)) {
 
                 throw conflicto(
-
                         "El producto contiene tallas duplicadas."
                 );
             }
@@ -870,12 +720,9 @@ public class ProductoController {
 
         for (ProductoTalla existente : existentes) {
 
-            String clave =
+            String clave = normalizarTalla(existente.getTalla());
 
-                    normalizarTalla(existente.getTalla());
-
-            TallaSolicitada solicitada =
-                    solicitadas.remove(clave);
+            TallaSolicitada solicitada = solicitadas.remove(clave);
 
             if (solicitada == null) {
 
@@ -884,26 +731,23 @@ public class ProductoController {
             } else {
 
                 existente.setTalla(solicitada.nombre());
-
                 existente.setStock(solicitada.stock());
             }
         }
 
-        // Agregar solamente las tallas nuevas.
+        // Agregar solamente tallas nuevas.
 
         for (TallaSolicitada nueva : solicitadas.values()) {
 
             producto.addTalla(
-
                     nueva.nombre(),
-
                     nueva.stock()
             );
         }
     }
 
     // ============================================
-    // 13. VALIDAR PRECIO EN USD
+    // 15. VALIDAR PRECIO EN USD
     // ============================================
 
     private BigDecimal obtenerPrecio(Object valor) {
@@ -919,56 +763,36 @@ public class ProductoController {
 
             precio = new BigDecimal(valor.toString())
 
-                    .setScale(
-                            2,
-                            RoundingMode.UNNECESSARY
-                    );
+                    .setScale(2, RoundingMode.UNNECESSARY);
 
-        } catch (NumberFormatException
-                 | ArithmeticException e) {
+        } catch (NumberFormatException | ArithmeticException e) {
 
-            throw invalido(
-
-                    "El precio indicado no es válido."
-            );
+            throw invalido("El precio indicado no es válido.");
         }
 
-        if (precio.signum() < 0
+        if (precio.signum() < 0 || precio.precision() > 10) {
 
-                || precio.precision() > 10) {
-
-            throw invalido(
-
-                    "El precio está fuera del rango permitido."
-            );
+            throw invalido("El precio está fuera del rango permitido.");
         }
 
         return precio;
     }
 
     // ============================================
-    // 14. VALIDAR URL DE CLOUDINARY
+    // 16. VALIDAR URL DE CLOUDINARY
     // ============================================
 
-    private String obtenerUrlImagen(
-
-            Map<?, ?> resultado
-    ) {
+    private String obtenerUrlImagen(Map<?, ?> resultado) {
 
         Object url = resultado.get("secure_url");
 
         if (!(url instanceof String ruta)
-
                 || ruta.isBlank()
-
                 || !ruta.startsWith("https://")
-
                 || ruta.length() > 500) {
 
             throw new ResponseStatusException(
-
                     HttpStatus.BAD_GATEWAY,
-
                     "Cloudinary no devolvió una URL válida."
             );
         }
@@ -977,7 +801,7 @@ public class ProductoController {
     }
 
     // ============================================
-    // 15. VALIDACIONES DE TEXTO
+    // 17. VALIDACIONES DE TEXTO
     // ============================================
 
     private static String normalizarTalla(String talla) {
@@ -990,35 +814,24 @@ public class ProductoController {
     }
 
     private static String textoRequerido(
-
             Object valor,
-
             String campo,
-
             int maximo
     ) {
 
-        String texto =
-
-                textoOpcional(valor, campo, maximo);
+        String texto = textoOpcional(valor, campo, maximo);
 
         if (texto == null) {
 
-            throw invalido(
-
-                    "Debes indicar " + campo + "."
-            );
+            throw invalido("Debes indicar " + campo + ".");
         }
 
         return texto;
     }
 
     private static String textoOpcional(
-
             Object valor,
-
             String campo,
-
             int maximo
     ) {
 
@@ -1028,10 +841,7 @@ public class ProductoController {
 
         if (!(valor instanceof String texto)) {
 
-            throw invalido(
-
-                    "Valor inválido para " + campo + "."
-            );
+            throw invalido("Valor inválido para " + campo + ".");
         }
 
         texto = texto.strip();
@@ -1041,54 +851,38 @@ public class ProductoController {
         }
 
         if (texto.length() > maximo
-
                 || texto.indexOf(0) >= 0) {
 
-            throw invalido(
-
-                    "Valor inválido para " + campo + "."
-            );
+            throw invalido("Valor inválido para " + campo + ".");
         }
 
         return texto;
     }
 
     // ============================================
-    // 16. GESTIONAR ERRORES
+    // 18. GESTIONAR ERRORES
     // ============================================
 
-    private static ResponseStatusException invalido(
-
-            String mensaje
-    ) {
+    private static ResponseStatusException invalido(String mensaje) {
 
         return new ResponseStatusException(
-
                 HttpStatus.BAD_REQUEST,
-
                 mensaje
         );
     }
 
-    private static ResponseStatusException conflicto(
-
-            String mensaje
-    ) {
+    private static ResponseStatusException conflicto(String mensaje) {
 
         return new ResponseStatusException(
-
                 HttpStatus.CONFLICT,
-
                 mensaje
         );
     }
 
     @ExceptionHandler(ResponseStatusException.class)
-    public ResponseEntity<Map<String, String>>
-            gestionarError(
-
-                    ResponseStatusException exception
-            ) {
+    public ResponseEntity<Map<String, String>> gestionarError(
+            ResponseStatusException exception
+    ) {
 
         String mensaje = exception.getReason() == null
 
@@ -1104,21 +898,17 @@ public class ProductoController {
     }
 
     @ExceptionHandler(IOException.class)
-    public ResponseEntity<Map<String, String>>
-            gestionarErrorImagen(IOException exception) {
+    public ResponseEntity<Map<String, String>> gestionarErrorImagen(
+            IOException exception
+    ) {
 
         return ResponseEntity
 
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
 
-                .body(
-
-                        Map.of(
-
-                                "mensaje",
-
-                                "No se pudo subir la fotografía."
-                        )
-                );
+                .body(Map.of(
+                        "mensaje",
+                        "No se pudo subir la fotografía."
+                ));
     }
 }

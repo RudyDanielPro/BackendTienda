@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.*;
 
 @Service
@@ -151,6 +152,20 @@ public class EstadoPedidoService {
         // ============================================
         // GUARDAR NUEVO ESTADO
         // ============================================
+
+        // Guardar la fecha junto con el estado y el inventario,
+        // en la misma transaccion. Los estados repetidos ya
+        // retornaron sin modificar la venta.
+        if (nuevoEstado == EstadoPedido.APROBADO) {
+
+            pedido.setFechaAprobacion(Instant.now());
+
+        } else {
+
+            // Si se anula la aprobacion, deja de contar como venta.
+            // Una nueva aprobacion tendra su propia fecha.
+            pedido.setFechaAprobacion(null);
+        }
 
         pedido.setEstado(nuevoEstado.name());
 

@@ -1,0 +1,16 @@
+Datos cartográficos: © OpenStreetMap contributors.
+Licencia Open Data Commons Open Database License (ODbL) 1.0.
+Atribución y licencia: https://www.openstreetmap.org/copyright
+Texto de la licencia: https://opendatacommons.org/licenses/odbl/1-0/
+
+Fuente: archivo público cuba-261219.osm.pbf, extracto de Cuba de Geofabrik.
+https://download.geofabrik.de/central-america/cuba/
+
+Este archivo derivado contiene una selección rectangular de calles con nombre
+y sus alias, y nodos originales compartidos. Selección con margen alrededor
+de La Habana: latitudes 22.85 a 23.27; longitudes -82.70 a -82.02.
+No es un límite administrativo oficial ni una garantía de cobertura total.
+
+El recurso conserva los identificadores de los nodos y su geometría,
+y se distribuye bajo ODbL 1.0. No incluye datos personales de clientes.
+Se ha compactado en un archivo UTF-8 TSV comprimido con GZIP.

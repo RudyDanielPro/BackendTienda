@@ -37,6 +37,11 @@ public class Pedido {
     )
     private Instant fechaCreacion;
 
+    // Fecha real de la aprobacion vigente.
+    // Los vales anteriores pueden conservar NULL.
+    @Column(name = "fecha_aprobacion")
+    private Instant fechaAprobacion;
+
     // ============================================
     // DATOS DEL CLIENTE
     // ============================================
@@ -278,6 +283,14 @@ public class Pedido {
 
     public Instant getFechaCreacion() {
         return fechaCreacion;
+    }
+
+    public Instant getFechaAprobacion() {
+        return fechaAprobacion;
+    }
+
+    public void setFechaAprobacion(Instant fechaAprobacion) {
+        this.fechaAprobacion = fechaAprobacion;
     }
 
     public String getNombreCliente() {

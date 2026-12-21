@@ -3,13 +3,18 @@ package com.gestion.clientes.Config;
 import jakarta.servlet.DispatcherType;
 
 import org.springframework.beans.factory.annotation.Value;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
 import org.springframework.http.HttpMethod;
 
 import org.springframework.security.config.Customizer;
+
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+
 import org.springframework.security.config.http.SessionCreationPolicy;
 
 import org.springframework.security.core.userdetails.User;
@@ -20,6 +25,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
+
 import org.springframework.security.web.SecurityFilterChain;
 
 import org.springframework.web.cors.CorsConfiguration;
@@ -47,13 +53,14 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(
+
             HttpSecurity http
+
     ) throws Exception {
 
         http
 
-                // Mantener compatibilidad con el frontend
-                // actual, que utiliza autenticacion Basic.
+                // Mantener compatibilidad con Basic Auth.
 
                 .csrf(csrf -> csrf.disable())
 
@@ -66,6 +73,7 @@ public class SecurityConfig {
                 // No guardar sesiones de autenticacion.
 
                 .sessionManagement(session ->
+
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
@@ -91,6 +99,7 @@ public class SecurityConfig {
                         ).permitAll()
 
                         // Exclusivo del administrador.
+                        // Incluye vales, estadisticas e inventario.
 
                         .requestMatchers(
                                 "/api/admin/**"
@@ -103,15 +112,14 @@ public class SecurityConfig {
                                 "/api/public/ping"
                         ).permitAll()
 
-                        // Permitir la monitorizacion
-                        // de UptimeRobot mediante HEAD.
+                        // Permitir monitorizacion de UptimeRobot.
 
                         .requestMatchers(
                                 HttpMethod.HEAD,
                                 "/api/public/ping"
                         ).permitAll()
 
-                        // Fotos publicas.
+                        // Fotografias publicas.
 
                         .requestMatchers(
                                 HttpMethod.GET,
@@ -123,6 +131,15 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/productos/**"
+                        ).permitAll()
+
+                        // =================================
+                        // NUEVA BUSQUEDA DE DIRECCIONES
+                        // =================================
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/public/geocodificar-direccion"
                         ).permitAll()
 
                         // Crear pedidos.
@@ -139,8 +156,7 @@ public class SecurityConfig {
                                 "/api/pedidos/*"
                         ).permitAll()
 
-                        // Compatibilidad temporal con
-                        // el carrito anterior.
+                        // Compatibilidad con carrito anterior.
 
                         .requestMatchers(
                                 HttpMethod.POST,
@@ -166,6 +182,7 @@ public class SecurityConfig {
             corsConfigurationSource() {
 
         CorsConfiguration config =
+
                 new CorsConfiguration();
 
         List<String> origenesPermitidos =
@@ -211,10 +228,13 @@ public class SecurityConfig {
         config.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source =
+
                 new UrlBasedCorsConfigurationSource();
 
         source.registerCorsConfiguration(
+
                 "/**",
+
                 config
         );
 
@@ -240,6 +260,7 @@ public class SecurityConfig {
     public UserDetailsService userDetailsService(
 
             PasswordEncoder passwordEncoder
+
     ) {
 
         UserDetails admin = User
