@@ -48,6 +48,7 @@ public class GeocodificacionService {
     private static final int MAX_POR_MINUTO = 30;
 
     private final ObjectMapper objectMapper;
+
     private final HttpClient httpClient;
 
     private final InterpretadorDireccionService interpretador;
@@ -55,15 +56,19 @@ public class GeocodificacionService {
     private final InterseccionesCallesService intersecciones;
 
     private final String apiKey;
+
     private final String tiendaLatitud;
+
     private final String tiendaLongitud;
 
     private final int maxDiario;
 
     private long minutoActual = -1;
+
     private int consultasMinuto = 0;
 
     private LocalDate diaActual;
+
     private int consultasDia = 0;
 
     // ============================================
@@ -169,7 +174,7 @@ public class GeocodificacionService {
         var datos = interpretador.interpretar(direccion);
 
         // ========================================
-        // BUSCAR CUADRAS EN EL MAPA LOCAL
+        // BUSCAR CUADRA EN EL MAPA LOCAL
         // ========================================
 
         List<InterseccionesCallesService.ResultadoCuadra> cuadras =
@@ -213,11 +218,19 @@ public class GeocodificacionService {
                 .toList();
 
         // ========================================
-        // SIN NUMERO: UTILIZAR MAPA LOCAL
-        // NO CONSUME CREDITOS
+        // PRIORIDAD ABSOLUTA A LA CUADRA UNICA
         // ========================================
 
-        if (!datos.tieneNumero() && !locales.isEmpty()) {
+        // Si conocemos ambas esquinas y solamente
+        // encontramos una cuadra, no necesitamos
+        // localizar la vivienda exacta.
+        //
+        // Esto funciona tanto si el cliente indica
+        // el numero de la casa como si no lo indica.
+        //
+        // NO CONSUME CREDITOS DE GEOAPIFY.
+
+        if (locales.size() == 1) {
 
             return respuesta(
 
@@ -225,13 +238,73 @@ public class GeocodificacionService {
 
                     locales,
 
-                    "Encontramos la cuadra. Confirma o ajusta el punto de entrega."
+                    "Cuadra localizada correctamente."
             );
         }
 
         // ========================================
-        // CON NUMERO: BUSCAR VIVIENDA EN GEOAPIFY
+        // VARIAS CUADRAS SIN NUMERO DE VIVIENDA
         // ========================================
+
+        if (
+                locales.size() > 1 &&
+                !datos.tieneNumero()
+        ) {
+
+            return respuesta(
+
+                    datos.original(),
+
+                    locales,
+
+                    "Encontramos varias cuadras diferentes. "
+                            + "Añade una referencia adicional "
+                            + "o confirma la ubicación correcta."
+            );
+        }
+
+        // ========================================
+        // SIN CUADRA Y SIN NUMERO
+        // ========================================
+
+        // Una ubicacion generica de la calle
+        // no garantiza que sea la cuadra indicada.
+        // No consumir creditos innecesarios.
+
+        if (
+
+                datos.tieneEntreCalles() &&
+
+                locales.isEmpty() &&
+
+                !datos.tieneNumero()
+
+        ) {
+
+            return respuesta(
+
+                    datos.original(),
+
+                    List.of(),
+
+                    "No pudimos localizar ambas esquinas. "
+                            + "Comprueba los nombres de las calles "
+                            + "o ajusta el destino en el mapa."
+            );
+        }
+
+        // ========================================
+        // GEOAPIFY COMO ALTERNATIVA
+        // ========================================
+
+        // Solo se realiza una consulta externa cuando:
+        //
+        // 1. Existen varias cuadras y un numero
+        //    de vivienda que puede ayudar.
+        //
+        // 2. No encontramos la cuadra en el mapa
+        //    local y contamos con una direccion
+        //    que podemos buscar.
 
         List<CandidatoDireccion> externos;
 
@@ -246,9 +319,6 @@ public class GeocodificacionService {
 
         } catch (ResponseStatusException e) {
 
-            // Si Geoapify falla o agota sus creditos,
-            // podremos seguir utilizando el mapa local.
-
             if (!locales.isEmpty()) {
 
                 return respuesta(
@@ -257,8 +327,8 @@ public class GeocodificacionService {
 
                         locales,
 
-                        "No se pudo localizar la vivienda exacta. "
-                                + "Confirma la cuadra o ajusta el punto."
+                        "No fue posible distinguir las cuadras "
+                                + "encontradas. Comprueba la ubicación."
                 );
             }
 
@@ -266,114 +336,163 @@ public class GeocodificacionService {
         }
 
         // ========================================
-        // COMPROBAR VIVIENDA ENCONTRADA
+        // IDENTIFICAR VIVIENDAS VERIFICADAS
         // ========================================
 
-        List<CandidatoDireccion> viviendas = externos.stream()
+        List<CandidatoDireccion> viviendas =
 
-                .filter(c -> !c.aproximada())
+                externos.stream()
 
-                .filter(c -> cuadras.isEmpty()
+                        .filter(c -> !c.aproximada())
 
-                        || cuadras.stream().anyMatch(
+                        .toList();
 
-                                cuadra -> cercaDeCuadra(
-                                        c,
+        // ========================================
+        // RESOLVER CUADRAS REALMENTE DIFERENTES
+        // ========================================
+
+        if (locales.size() > 1) {
+
+            List<CandidatoDireccion> compatibles =
+                    new ArrayList<>();
+
+            for (int i = 0; i < cuadras.size(); i++) {
+
+                var cuadra = cuadras.get(i);
+
+                boolean coincide = viviendas.stream()
+
+                        .anyMatch(
+
+                                vivienda -> cercaDeCuadra(
+
+                                        vivienda,
+
                                         cuadra
                                 )
-                        ))
+                        );
 
-                .toList();
+                if (coincide) {
 
-        if (!viviendas.isEmpty()) {
-
-            List<CandidatoDireccion> alternativas =
-
-                    new ArrayList<>(viviendas);
-
-            // Conservar otras ubicaciones posibles
-            // para que el cliente pueda elegir.
-
-            for (CandidatoDireccion local : locales) {
-
-                boolean cercana = viviendas.stream().anyMatch(
-
-                        vivienda -> distanciaMetros(
-
-                                vivienda.latitud(),
-
-                                vivienda.longitud(),
-
-                                local.latitud(),
-
-                                local.longitud()
-
-                        ) < 25.0
-                );
-
-                if (!cercana) {
-
-                    alternativas.add(local);
+                    compatibles.add(locales.get(i));
                 }
+            }
+
+            // Si Geoapify identifica una vivienda
+            // compatible con una sola cuadra,
+            // devolver el punto medio de esa cuadra.
+            //
+            // No devolver la vivienda como una
+            // segunda alternativa innecesaria.
+
+            if (compatibles.size() == 1) {
+
+                return respuesta(
+
+                        datos.original(),
+
+                        compatibles,
+
+                        "Cuadra localizada correctamente."
+                );
+            }
+
+            // Si siguen existiendo varias cuadras,
+            // no elegir arbitrariamente la primera
+            // ni la mas cercana a la tienda.
+
+            return respuesta(
+
+                    datos.original(),
+
+                    compatibles.isEmpty()
+                            ? locales
+                            : compatibles,
+
+                    "Existen varias cuadras posibles. "
+                            + "Comprueba las entrecalles "
+                            + "o añade una referencia adicional."
+            );
+        }
+
+        // ========================================
+        // ENTRECALLES NO VERIFICADAS
+        // ========================================
+
+        // Si habia entrecalles pero el mapa local
+        // no pudo encontrarlas, no utilizar como
+        // destino automatico un punto generico
+        // devuelto por Geoapify.
+
+        if (datos.tieneEntreCalles()) {
+
+            if (!viviendas.isEmpty()) {
+
+                List<CandidatoDireccion> aproximados =
+
+                        viviendas.stream()
+
+                                .map(
+                                        this::marcarComoAproximada
+                                )
+
+                                .toList();
+
+                return respuesta(
+
+                        datos.original(),
+
+                        aproximados,
+
+                        "Encontramos una posible vivienda, "
+                                + "pero no pudimos verificar las entrecalles. "
+                                + "Comprueba el punto de entrega."
+                );
             }
 
             return respuesta(
 
                     datos.original(),
 
-                    alternativas,
+                    List.of(),
 
-                    "Selecciona y confirma la dirección de entrega."
+                    "No se encontró la cuadra indicada. "
+                            + "Comprueba los nombres de las calles "
+                            + "o selecciona el destino en el mapa."
             );
         }
 
         // ========================================
-        // NUMERO NO LOCALIZADO: USAR CUADRA
+        // DIRECCIONES SIN ENTRECALLES
         // ========================================
 
-        if (!locales.isEmpty()) {
+        if (!viviendas.isEmpty()) {
 
             return respuesta(
 
                     datos.original(),
 
-                    locales,
+                    viviendas,
 
-                    "La vivienda exacta no pudo verificarse. "
-                            + "Confirma o ajusta el punto de la cuadra."
+                    "Confirma la dirección encontrada."
             );
         }
 
         // ========================================
-        // RESULTADOS APROXIMADOS DE GEOAPIFY
+        // RESULTADOS APROXIMADOS
         // ========================================
 
         if (!externos.isEmpty()) {
 
-            List<CandidatoDireccion> aproximados = externos.stream()
+            List<CandidatoDireccion> aproximados =
 
-                    .map(c -> new CandidatoDireccion(
+                    externos.stream()
 
-                            c.latitud(),
+                            .map(
+                                    this::marcarComoAproximada
+                            )
 
-                            c.longitud(),
-
-                            c.direccionEncontrada(),
-
-                            c.calle(),
-
-                            c.numero(),
-
-                            c.tipoResultado(),
-
-                            true,
-
-                            c.confianza(),
-
-                            c.fuente()
-                    ))
-
-                    .toList();
+                            .toList();
 
             return respuesta(
 
@@ -397,7 +516,40 @@ public class GeocodificacionService {
                 List.of(),
 
                 "No se encontró la dirección. "
-                        + "Corrige el texto o selecciona el destino en el mapa."
+                        + "Corrige el texto o selecciona "
+                        + "el destino en el mapa."
+        );
+    }
+
+    // ============================================
+    // MARCAR UBICACION NO VERIFICADA
+    // ============================================
+
+    private CandidatoDireccion marcarComoAproximada(
+
+            CandidatoDireccion candidato
+
+    ) {
+
+        return new CandidatoDireccion(
+
+                candidato.latitud(),
+
+                candidato.longitud(),
+
+                candidato.direccionEncontrada(),
+
+                candidato.calle(),
+
+                candidato.numero(),
+
+                candidato.tipoResultado(),
+
+                true,
+
+                candidato.confianza(),
+
+                candidato.fuente()
         );
     }
 
@@ -437,12 +589,16 @@ public class GeocodificacionService {
 
     ) {
 
-        if (apiKey == null || apiKey.isBlank()) {
+        if (
+                apiKey == null ||
+                apiKey.isBlank()
+        ) {
 
             throw noDisponible();
         }
 
-        String texto = direccion + ", La Habana, Cuba";
+        String texto =
+                direccion + ", La Habana, Cuba";
 
         String url = URL
 
@@ -503,13 +659,15 @@ public class GeocodificacionService {
             JsonNode json = objectMapper.reader()
 
                     .with(
+
                             DeserializationFeature
                                     .USE_BIG_DECIMAL_FOR_FLOATS
                     )
 
                     .readTree(response.body());
 
-            JsonNode resultados = json.path("results");
+            JsonNode resultados =
+                    json.path("results");
 
             if (!resultados.isArray()) {
 
@@ -517,7 +675,6 @@ public class GeocodificacionService {
             }
 
             List<CandidatoDireccion> candidatos =
-
                     new ArrayList<>();
 
             // ====================================
@@ -531,7 +688,6 @@ public class GeocodificacionService {
                 if (!"cu".equalsIgnoreCase(
 
                         item.path("country_code").asText()
-
                 )) {
 
                     continue;
@@ -543,12 +699,13 @@ public class GeocodificacionService {
 
                         .toLowerCase(Locale.ROOT);
 
-                String calle = item.path("street").asText("");
+                String calle =
+                        item.path("street").asText("");
 
-                String numero = item.path("housenumber").asText("");
+                String numero =
+                        item.path("housenumber").asText("");
 
                 String direccionEncontrada =
-
                         item.path("formatted").asText("");
 
                 // No utilizar municipios o provincias
@@ -566,7 +723,6 @@ public class GeocodificacionService {
 
                                 && !calle.isBlank()
                         )
-
                 )) {
 
                     continue;
@@ -576,25 +732,30 @@ public class GeocodificacionService {
 
                 JsonNode lon = item.path("lon");
 
-                if (!lat.isNumber()
+                if (
+
+                        !lat.isNumber()
 
                         || !lon.isNumber()
 
-                        || direccionEncontrada.isBlank()) {
+                        || direccionEncontrada.isBlank()
+
+                ) {
 
                     continue;
                 }
 
-                BigDecimal latitud = lat.decimalValue();
+                BigDecimal latitud =
+                        lat.decimalValue();
 
-                BigDecimal longitud = lon.decimalValue();
+                BigDecimal longitud =
+                        lon.decimalValue();
 
                 if (!coordenadasValidas(
 
                         latitud,
 
                         longitud
-
                 )) {
 
                     continue;
@@ -659,12 +820,16 @@ public class GeocodificacionService {
                         new CandidatoDireccion(
 
                                 latitud.setScale(
+
                                         7,
+
                                         RoundingMode.HALF_UP
                                 ),
 
                                 longitud.setScale(
+
                                         7,
+
                                         RoundingMode.HALF_UP
                                 ),
 
@@ -718,6 +883,7 @@ public class GeocodificacionService {
         double tolerancia =
 
                 cuadra.longitudCuadraMetros().doubleValue()
+
                         / 2.0 + 40.0;
 
         return distanciaMetros(
@@ -749,9 +915,11 @@ public class GeocodificacionService {
 
     ) {
 
-        double a = Math.toRadians(lat1.doubleValue());
+        double a =
+                Math.toRadians(lat1.doubleValue());
 
-        double b = Math.toRadians(lat2.doubleValue());
+        double b =
+                Math.toRadians(lat2.doubleValue());
 
         double dlat = b - a;
 
@@ -777,6 +945,7 @@ public class GeocodificacionService {
                 * Math.asin(
 
                         Math.sqrt(
+
                                 Math.max(0, Math.min(1, h))
                         )
                 );
@@ -791,11 +960,9 @@ public class GeocodificacionService {
         try {
 
             BigDecimal latitud =
-
                     new BigDecimal(tiendaLatitud.trim());
 
             BigDecimal longitud =
-
                     new BigDecimal(tiendaLongitud.trim());
 
             if (coordenadasValidas(
@@ -803,7 +970,6 @@ public class GeocodificacionService {
                     latitud,
 
                     longitud
-
             )) {
 
                 return "proximity:"
@@ -853,9 +1019,13 @@ public class GeocodificacionService {
             consultasDia = 0;
         }
 
-        if (consultasMinuto >= MAX_POR_MINUTO
+        if (
 
-                || consultasDia >= maxDiario) {
+                consultasMinuto >= MAX_POR_MINUTO
+
+                || consultasDia >= maxDiario
+
+        ) {
 
             throw limiteAlcanzado();
         }
@@ -869,7 +1039,9 @@ public class GeocodificacionService {
     // NORMALIZAR NOMBRE DE LA CALLE
     // ============================================
 
-    private static String normalizarCalle(String texto) {
+    private static String normalizarCalle(
+            String texto
+    ) {
 
         return Normalizer.normalize(
 
@@ -887,7 +1059,9 @@ public class GeocodificacionService {
                 .trim()
 
                 .replaceFirst(
+
                         "^(calle|avenida|ave|av)\\s+",
+
                         ""
                 )
 
@@ -898,7 +1072,9 @@ public class GeocodificacionService {
     // NORMALIZAR NUMERO DE CASA
     // ============================================
 
-    private static String normalizarNumero(String texto) {
+    private static String normalizarNumero(
+            String texto
+    ) {
 
         return texto
 
@@ -940,7 +1116,9 @@ public class GeocodificacionService {
     // CODIFICAR TEXTO PARA LA URL
     // ============================================
 
-    private static String codificar(String texto) {
+    private static String codificar(
+            String texto
+    ) {
 
         return URLEncoder.encode(
 

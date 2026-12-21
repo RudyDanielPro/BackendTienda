@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 @Service
@@ -29,14 +31,16 @@ public class InterseccionesCallesService {
     private static final String RECURSO =
             "/calles-habana.tsv.gz";
 
-    // Limite de longitud de la cuadra.
-    // No afecta la distancia maxima de mensajeria.
-
     private static final double MAX_TRAMO_METROS = 1500.0;
 
-    private static final double DISTANCIA_DUPLICADO = 25.0;
+    private static final double DISTANCIA_DUPLICADO = 35.0;
+
+    private static final double DISTANCIA_MISMA_ESQUINA = 45.0;
 
     private static final int MAX_RESULTADOS = 8;
+
+    private static final Pattern ALIAS_PARENTESIS =
+            Pattern.compile("\\(([^()]*)\\)");
 
     private final Map<Long, Punto> nodos =
             new HashMap<>();
@@ -47,7 +51,7 @@ public class InterseccionesCallesService {
     private boolean disponible;
 
     // ============================================
-    // ESTRUCTURAS INTERNAS DEL MAPA
+    // ESTRUCTURAS DEL MAPA
     // ============================================
 
     private record Punto(
@@ -71,39 +75,28 @@ public class InterseccionesCallesService {
     ) {}
 
     private record Candidato(
+            long origen,
+            long destino,
             Punto punto,
             double longitud
     ) {}
 
-    // ============================================
-    // RESULTADO DE BUSQUEDA DE UNA CUADRA
-    // ============================================
-
     public record ResultadoCuadra(
-
             BigDecimal latitud,
-
             BigDecimal longitud,
-
             String direccionEncontrada,
-
             BigDecimal longitudCuadraMetros
-
     ) {}
 
     // ============================================
-    // CARGAR MAPA AL INICIAR EL BACKEND
+    // CARGAR MAPA LOCAL
     // ============================================
 
     public InterseccionesCallesService() {
 
-        try (
-                InputStream recurso =
-
-                        InterseccionesCallesService.class
-
-                                .getResourceAsStream(RECURSO)
-        ) {
+        try (InputStream recurso =
+                     InterseccionesCallesService.class
+                             .getResourceAsStream(RECURSO)) {
 
             if (recurso == null) {
 
@@ -116,8 +109,9 @@ public class InterseccionesCallesService {
 
             cargar(recurso);
 
-            disponible = !nodos.isEmpty()
-                    && !indice.isEmpty();
+            disponible =
+                    !nodos.isEmpty() &&
+                    !indice.isEmpty();
 
             LOGGER.info(
                     "Mapa local cargado: {} nodos, {} nombres y alias.",
@@ -133,9 +127,6 @@ public class InterseccionesCallesService {
 
             disponible = false;
 
-            // Si el mapa local falla, el backend
-            // podra continuar utilizando Geoapify.
-
             LOGGER.warn(
                     "No se pudo cargar el mapa local de calles."
             );
@@ -143,28 +134,25 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // LEER ARCHIVO CARTOGRAFICO COMPRIMIDO
+    // LEER ARCHIVO CARTOGRAFICO
     // ============================================
 
-    private void cargar(
-            InputStream recurso
-    ) throws IOException {
+    private void cargar(InputStream recurso)
+            throws IOException {
 
-        try (
+        try (BufferedReader reader =
+                     new BufferedReader(
 
-                BufferedReader reader = new BufferedReader(
+                             new InputStreamReader(
 
-                        new InputStreamReader(
+                                     new GZIPInputStream(recurso),
 
-                                new GZIPInputStream(recurso),
+                                     StandardCharsets.UTF_8
+                             )
+                     )) {
 
-                                StandardCharsets.UTF_8
-                        )
-                )
-
-        ) {
-
-            if (!"# CALLES_HABANA_V1".equals(reader.readLine())) {
+            if (!"# CALLES_HABANA_V1".equals(
+                    reader.readLine())) {
 
                 throw new IOException(
                         "Formato del mapa no reconocido."
@@ -175,28 +163,27 @@ public class InterseccionesCallesService {
 
             while ((linea = reader.readLine()) != null) {
 
-                if (linea.isBlank() || linea.startsWith("#")) {
+                if (
+                        linea.isBlank() ||
+                        linea.startsWith("#")
+                ) {
 
                     continue;
                 }
 
                 String[] partes = linea.split("\\t");
 
-                // ====================================
-                // CARGAR NODOS GEOGRAFICOS
-                // ====================================
-
                 if (
-                        "N".equals(partes[0])
-                        && partes.length == 4
+                        "N".equals(partes[0]) &&
+                        partes.length == 4
                 ) {
 
-                    long id = Long.parseLong(partes[1]);
+                    long id = Long.parseLong(
+                            partes[1]
+                    );
 
                     nodos.put(
-
                             id,
-
                             new Punto(
                                     Double.parseDouble(partes[2]),
                                     Double.parseDouble(partes[3])
@@ -204,24 +191,25 @@ public class InterseccionesCallesService {
                     );
 
                 } else if (
-
-                        "W".equals(partes[0])
-                        && partes.length >= 3
-
+                        "W".equals(partes[0]) &&
+                        partes.length >= 3
                 ) {
-
-                    // ================================
-                    // CARGAR TRAMOS DE CALLES
-                    // ================================
 
                     String[] referencias =
                             partes[1].split(",");
 
-                    long[] ids = new long[referencias.length];
+                    long[] ids =
+                            new long[referencias.length];
 
-                    for (int i = 0; i < referencias.length; i++) {
+                    for (
+                            int i = 0;
+                            i < referencias.length;
+                            i++
+                    ) {
 
-                        ids[i] = Long.parseLong(referencias[i]);
+                        ids[i] = Long.parseLong(
+                                referencias[i]
+                        );
 
                         if (!nodos.containsKey(ids[i])) {
 
@@ -236,25 +224,30 @@ public class InterseccionesCallesService {
                             ids
                     );
 
-                    Set<String> claves = new HashSet<>();
+                    Set<String> claves =
+                            new HashSet<>();
 
-                    // Guardar nombres actuales
-                    // y nombres alternativos.
+                    // Registrar nombres oficiales
+                    // y todos sus alias.
 
-                    for (int i = 2; i < partes.length; i++) {
+                    for (
+                            int i = 2;
+                            i < partes.length;
+                            i++
+                    ) {
 
-                        String clave = normalizar(partes[i]);
+                        for (
+                                String clave :
+                                clavesNombre(partes[i])
+                        ) {
 
-                        if (!clave.isBlank()
-                                && claves.add(clave)) {
+                            if (claves.add(clave)) {
 
-                            indice.computeIfAbsent(
-
-                                    clave,
-
-                                    k -> new ArrayList<>()
-
-                            ).add(tramo);
+                                indice.computeIfAbsent(
+                                        clave,
+                                        k -> new ArrayList<>()
+                                ).add(tramo);
+                            }
                         }
                     }
 
@@ -269,7 +262,7 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // LOCALIZAR UNA CUADRA
+    // LOCALIZAR CUADRA MEDIANTE TRES CALLES
     // ============================================
 
     public List<ResultadoCuadra> buscar(
@@ -282,72 +275,60 @@ public class InterseccionesCallesService {
 
     ) {
 
-        if (!disponible
-
-                || callePrincipal == null
-
-                || primeraEntrecalle == null
-
-                || segundaEntrecalle == null) {
-
-            return List.of();
-        }
-
-        String principal = normalizar(callePrincipal);
-
-        String primera = normalizar(primeraEntrecalle);
-
-        String segunda = normalizar(segundaEntrecalle);
-
         if (
-
-                principal.isBlank()
-
-                || primera.isBlank()
-
-                || segunda.isBlank()
-
-                || principal.equals(primera)
-
-                || principal.equals(segunda)
-
-                || primera.equals(segunda)
-
+                !disponible ||
+                callePrincipal == null ||
+                primeraEntrecalle == null ||
+                segundaEntrecalle == null
         ) {
 
             return List.of();
         }
 
-        // ========================================
-        // ENCONTRAR LAS TRES CALLES
-        // ========================================
+        String principal =
+                normalizar(callePrincipal);
+
+        String primera =
+                normalizar(primeraEntrecalle);
+
+        String segunda =
+                normalizar(segundaEntrecalle);
+
+        if (
+                principal.isBlank() ||
+                primera.isBlank() ||
+                segunda.isBlank() ||
+                principal.equals(primera) ||
+                principal.equals(segunda) ||
+                primera.equals(segunda)
+        ) {
+
+            return List.of();
+        }
 
         List<Tramo> tramosPrincipal =
-
                 indice.getOrDefault(
                         principal,
                         List.of()
                 );
 
         List<Tramo> tramosPrimera =
-
                 indice.getOrDefault(
                         primera,
                         List.of()
                 );
 
         List<Tramo> tramosSegunda =
-
                 indice.getOrDefault(
                         segunda,
                         List.of()
                 );
 
-        if (tramosPrincipal.isEmpty()
-
-                || tramosPrimera.isEmpty()
-
-                || tramosSegunda.isEmpty()) {
+        if (
+                tramosPrincipal.isEmpty() ||
+                tramosPrimera.isEmpty() ||
+                tramosSegunda.isEmpty()
+        ) {
 
             return List.of();
         }
@@ -356,97 +337,92 @@ public class InterseccionesCallesService {
                 new HashSet<>(tramosPrincipal);
 
         Set<Long> idsPrincipal =
-
                 obtenerNodos(tramosPrincipal);
 
-        // ========================================
-        // ENCONTRAR LAS DOS INTERSECCIONES
-        // ========================================
+        // Localizar la primera esquina.
 
-        Set<Long> crucesPrimera = obtenerCruces(
+        Set<Long> crucesPrimera =
+                obtenerCruces(
+                        tramosPrimera,
+                        principales,
+                        idsPrincipal
+                );
 
-                tramosPrimera,
+        // Localizar la segunda esquina.
 
-                principales,
+        Set<Long> crucesSegunda =
+                obtenerCruces(
+                        tramosSegunda,
+                        principales,
+                        idsPrincipal
+                );
 
-                idsPrincipal
-        );
-
-        Set<Long> crucesSegunda = obtenerCruces(
-
-                tramosSegunda,
-
-                principales,
-
-                idsPrincipal
-        );
-
-        if (crucesPrimera.isEmpty()
-                || crucesSegunda.isEmpty()) {
+        if (
+                crucesPrimera.isEmpty() ||
+                crucesSegunda.isEmpty()
+        ) {
 
             return List.of();
         }
 
-        // ========================================
-        // CONSTRUIR TRAZADO DE LA CALLE PRINCIPAL
-        // ========================================
+        // Construir solamente el grafo de la
+        // calle principal.
 
         Map<Long, List<Arista>> grafo =
-
                 construirGrafo(tramosPrincipal);
 
-        List<Candidato> candidatos = new ArrayList<>();
+        List<Candidato> candidatos =
+                new ArrayList<>();
 
         for (long origen : crucesPrimera) {
 
             candidatos.addAll(
 
                     buscarTramos(
-
                             origen,
-
                             crucesSegunda,
-
                             grafo
                     )
             );
         }
 
-        // Ordenar resultados de manera determinista.
+        // ========================================
+        // ELIMINAR RECORRIDOS INNECESARIOS
+        // ========================================
+
+        candidatos = eliminarRodeos(candidatos);
 
         candidatos.sort(
 
                 Comparator
-
-                        .comparingDouble(Candidato::longitud)
-
+                        .comparingDouble(
+                                Candidato::longitud
+                        )
                         .thenComparingDouble(
                                 c -> c.punto().latitud()
                         )
-
                         .thenComparingDouble(
                                 c -> c.punto().longitud()
                         )
         );
 
         // ========================================
-        // ELIMINAR RESULTADOS DUPLICADOS
+        // AGRUPAR CALZADAS DE LA MISMA CUADRA
         // ========================================
 
-        List<Candidato> unicos = new ArrayList<>();
+        List<Candidato> unicos =
+                new ArrayList<>();
 
         for (Candidato candidato : candidatos) {
 
-            boolean repetido = unicos.stream().anyMatch(
+            boolean repetido =
+                    unicos.stream().anyMatch(
 
-                    existente -> distancia(
-
-                            existente.punto(),
-
-                            candidato.punto()
-
-                    ) < DISTANCIA_DUPLICADO
-            );
+                            existente -> mismaCuadra(
+                                    existente,
+                                    candidato
+                            )
+                    );
 
             if (!repetido) {
 
@@ -459,19 +435,12 @@ public class InterseccionesCallesService {
             }
         }
 
-        String descripcion = callePrincipal.strip()
-
-                + " entre "
-
-                + primeraEntrecalle.strip()
-
-                + " y "
-
-                + segundaEntrecalle.strip();
-
-        // ========================================
-        // DEVOLVER COORDENADAS DE LAS CUADRAS
-        // ========================================
+        String descripcion =
+                callePrincipal.strip()
+                        + " entre "
+                        + primeraEntrecalle.strip()
+                        + " y "
+                        + segundaEntrecalle.strip();
 
         return unicos.stream()
 
@@ -505,16 +474,15 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // OBTENER NODOS DE UNA CALLE
+    // ENCONTRAR NODOS DE UNA CALLE
     // ============================================
 
     private Set<Long> obtenerNodos(
-
             List<Tramo> tramos
-
     ) {
 
-        Set<Long> ids = new HashSet<>();
+        Set<Long> ids =
+                new HashSet<>();
 
         for (Tramo tramo : tramos) {
 
@@ -528,7 +496,7 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // BUSCAR NODOS COMPARTIDOS ENTRE CALLES
+    // LOCALIZAR INTERSECCIONES REALES
     // ============================================
 
     private Set<Long> obtenerCruces(
@@ -541,12 +509,13 @@ public class InterseccionesCallesService {
 
     ) {
 
-        Set<Long> cruces = new TreeSet<>();
+        Set<Long> cruces =
+                new TreeSet<>();
 
         for (Tramo tramo : entrecalles) {
 
-            // No confundir dos nombres alternativos
-            // de la misma calle con una interseccion.
+            // Evitar interpretar dos alias de la
+            // misma calle como una interseccion.
 
             if (principales.contains(tramo)) {
 
@@ -566,7 +535,7 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // CONSTRUIR CONEXIONES ENTRE NODOS
+    // CONSTRUIR GRAFO DE LA CALLE PRINCIPAL
     // ============================================
 
     private Map<Long, List<Arista>> construirGrafo(
@@ -575,13 +544,18 @@ public class InterseccionesCallesService {
 
     ) {
 
-        Map<Long, List<Arista>> grafo = new HashMap<>();
+        Map<Long, List<Arista>> grafo =
+                new HashMap<>();
 
         for (Tramo tramo : tramos) {
 
             long[] ids = tramo.nodos();
 
-            for (int i = 1; i < ids.length; i++) {
+            for (
+                    int i = 1;
+                    i < ids.length;
+                    i++
+            ) {
 
                 long a = ids[i - 1];
 
@@ -621,7 +595,7 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // BUSCAR EL TRAMO ENTRE DOS INTERSECCIONES
+    // BUSCAR TRAMOS ENTRE AMBAS ESQUINAS
     // ============================================
 
     private List<Candidato> buscarTramos(
@@ -634,22 +608,26 @@ public class InterseccionesCallesService {
 
     ) {
 
-        Map<Long, Double> distancias = new HashMap<>();
+        Map<Long, Double> distancias =
+                new HashMap<>();
 
-        Map<Long, Long> anteriores = new HashMap<>();
+        Map<Long, Long> anteriores =
+                new HashMap<>();
 
         PriorityQueue<Visita> cola =
-
                 new PriorityQueue<>(
 
                         Comparator
-
-                                .comparingDouble(Visita::distancia)
-
-                                .thenComparingLong(Visita::nodo)
+                                .comparingDouble(
+                                        Visita::distancia
+                                )
+                                .thenComparingLong(
+                                        Visita::nodo
+                                )
                 );
 
-        List<Candidato> candidatos = new ArrayList<>();
+        List<Candidato> candidatos =
+                new ArrayList<>();
 
         distancias.put(origen, 0.0);
 
@@ -666,25 +644,20 @@ public class InterseccionesCallesService {
                 break;
             }
 
-            if (metros > distancias.getOrDefault(
-
-                    actual.nodo(),
-
-                    Double.POSITIVE_INFINITY
-
-            )) {
+            if (
+                    metros > distancias.getOrDefault(
+                            actual.nodo(),
+                            Double.POSITIVE_INFINITY
+                    )
+            ) {
 
                 continue;
             }
 
             if (
-
-                    actual.nodo() != origen
-
-                    && metros >= 1.0
-
-                    && destinos.contains(actual.nodo())
-
+                    actual.nodo() != origen &&
+                    metros >= 1.0 &&
+                    destinos.contains(actual.nodo())
             ) {
 
                 Punto punto = puntoMedio(
@@ -701,45 +674,50 @@ public class InterseccionesCallesService {
                 if (punto != null) {
 
                     candidatos.add(
-                            new Candidato(punto, metros)
+
+                            new Candidato(
+
+                                    origen,
+
+                                    actual.nodo(),
+
+                                    punto,
+
+                                    metros
+                            )
                     );
                 }
             }
 
-            for (Arista arista : grafo.getOrDefault(
+            for (
+                    Arista arista :
+                    grafo.getOrDefault(
+                            actual.nodo(),
+                            List.of()
+                    )
+            ) {
 
-                    actual.nodo(),
-
-                    List.of()
-
-            )) {
-
-                double nueva = metros + arista.distancia();
+                double nueva =
+                        metros + arista.distancia();
 
                 if (
+                        nueva <= MAX_TRAMO_METROS &&
 
-                        nueva <= MAX_TRAMO_METROS
-
-                        && nueva < distancias.getOrDefault(
+                        nueva < distancias.getOrDefault(
 
                                 arista.destino(),
 
                                 Double.POSITIVE_INFINITY
                         )
-
                 ) {
 
                     distancias.put(
-
                             arista.destino(),
-
                             nueva
                     );
 
                     anteriores.put(
-
                             arista.destino(),
-
                             actual.nodo()
                     );
 
@@ -758,7 +736,116 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // CALCULAR PUNTO MEDIO REAL DEL TRAZADO
+    // ELIMINAR RODEOS Y TRAMOS INNECESARIOS
+    // ============================================
+
+    private List<Candidato> eliminarRodeos(
+
+            List<Candidato> candidatos
+
+    ) {
+
+        Map<Long, Double> minOrigen =
+                new HashMap<>();
+
+        Map<Long, Double> minDestino =
+                new HashMap<>();
+
+        for (Candidato c : candidatos) {
+
+            minOrigen.merge(
+
+                    c.origen(),
+
+                    c.longitud(),
+
+                    Math::min
+            );
+
+            minDestino.merge(
+
+                    c.destino(),
+
+                    c.longitud(),
+
+                    Math::min
+            );
+        }
+
+        return new ArrayList<>(
+
+                candidatos.stream()
+
+                        .filter(c -> dentroDelMargen(
+
+                                c.longitud(),
+
+                                minOrigen.get(c.origen())
+                        ))
+
+                        .filter(c -> dentroDelMargen(
+
+                                c.longitud(),
+
+                                minDestino.get(c.destino())
+                        ))
+
+                        .toList()
+        );
+    }
+
+    private static boolean dentroDelMargen(
+
+            double longitud,
+
+            double minima
+
+    ) {
+
+        return longitud <= minima
+                + Math.max(25.0, minima * 0.35);
+    }
+
+    // ============================================
+    // COMPROBAR SI DOS RESULTADOS SON LA
+    // MISMA CUADRA
+    // ============================================
+
+    private boolean mismaCuadra(
+
+            Candidato a,
+
+            Candidato b
+
+    ) {
+
+        return distancia(
+
+                a.punto(),
+
+                b.punto()
+
+        ) <= DISTANCIA_DUPLICADO
+
+                && distancia(
+
+                        nodos.get(a.origen()),
+
+                        nodos.get(b.origen())
+
+                ) <= DISTANCIA_MISMA_ESQUINA
+
+                && distancia(
+
+                        nodos.get(a.destino()),
+
+                        nodos.get(b.destino())
+
+                ) <= DISTANCIA_MISMA_ESQUINA;
+    }
+
+    // ============================================
+    // CALCULAR PUNTO MEDIO DE LA CUADRA
     // ============================================
 
     private Punto puntoMedio(
@@ -773,7 +860,8 @@ public class InterseccionesCallesService {
 
     ) {
 
-        LinkedList<Long> camino = new LinkedList<>();
+        LinkedList<Long> camino =
+                new LinkedList<>();
 
         long actual = destino;
 
@@ -781,7 +869,8 @@ public class InterseccionesCallesService {
 
         while (actual != origen) {
 
-            Long anterior = anteriores.get(actual);
+            Long anterior =
+                    anteriores.get(actual);
 
             if (anterior == null) {
 
@@ -793,31 +882,39 @@ public class InterseccionesCallesService {
             camino.addFirst(actual);
         }
 
-        double restante = distanciaTotal / 2.0;
+        double restante =
+                distanciaTotal / 2.0;
 
-        Iterator<Long> iterador = camino.iterator();
+        Iterator<Long> iterador =
+                camino.iterator();
 
-        Punto a = nodos.get(iterador.next());
+        Punto a = nodos.get(
+                iterador.next()
+        );
 
         while (iterador.hasNext()) {
 
-            Punto b = nodos.get(iterador.next());
+            Punto b = nodos.get(
+                    iterador.next()
+            );
 
             double tramo = distancia(a, b);
 
-            if (tramo > 0 && restante <= tramo) {
+            if (
+                    tramo > 0 &&
+                    restante <= tramo
+            ) {
 
-                double proporcion = restante / tramo;
+                double proporcion =
+                        restante / tramo;
 
                 return new Punto(
 
                         a.latitud()
-
                                 + proporcion
                                 * (b.latitud() - a.latitud()),
 
                         a.longitud()
-
                                 + proporcion
                                 * (b.longitud() - a.longitud())
                 );
@@ -832,7 +929,7 @@ public class InterseccionesCallesService {
     }
 
     // ============================================
-    // CALCULAR DISTANCIA GEOGRAFICA EN METROS
+    // DISTANCIA GEOGRAFICA EN METROS
     // ============================================
 
     private static double distancia(
@@ -843,9 +940,11 @@ public class InterseccionesCallesService {
 
     ) {
 
-        double lat1 = Math.toRadians(a.latitud());
+        double lat1 =
+                Math.toRadians(a.latitud());
 
-        double lat2 = Math.toRadians(b.latitud());
+        double lat2 =
+                Math.toRadians(b.latitud());
 
         double dlat = lat2 - lat1;
 
@@ -858,26 +957,79 @@ public class InterseccionesCallesService {
 
                 Math.pow(Math.sin(dlat / 2), 2)
 
-                + Math.cos(lat1)
+                        + Math.cos(lat1)
 
-                * Math.cos(lat2)
+                        * Math.cos(lat2)
 
-                * Math.pow(Math.sin(dlon / 2), 2);
+                        * Math.pow(
+                                Math.sin(dlon / 2),
+                                2
+                        );
 
-        return 6371000.0
-
-                * 2
+        return 6371000.0 * 2
 
                 * Math.asin(
+
                         Math.sqrt(Math.min(1, h))
                 );
+    }
+
+    // ============================================
+    // EXTRAER NOMBRES OFICIALES Y ALIAS
+    // ============================================
+
+    private static Set<String> clavesNombre(
+
+            String nombre
+
+    ) {
+
+        Set<String> claves =
+                new LinkedHashSet<>();
+
+        // Ejemplo:
+        // Avenida Salvador Allende (Carlos III)
+
+        claves.add(normalizar(nombre));
+
+        Matcher matcher =
+                ALIAS_PARENTESIS.matcher(nombre);
+
+        // Registrar Carlos III como alias.
+
+        while (matcher.find()) {
+
+            claves.add(
+
+                    normalizar(matcher.group(1))
+            );
+        }
+
+        // Registrar Salvador Allende como nombre
+        // independiente del alias.
+
+        claves.add(
+
+                normalizar(
+
+                        ALIAS_PARENTESIS
+                                .matcher(nombre)
+                                .replaceAll(" ")
+                )
+        );
+
+        claves.remove("");
+
+        return claves;
     }
 
     // ============================================
     // NORMALIZAR NOMBRES DE CALLES
     // ============================================
 
-    private static String normalizar(String texto) {
+    private static String normalizar(
+            String texto
+    ) {
 
         return Normalizer.normalize(
 
