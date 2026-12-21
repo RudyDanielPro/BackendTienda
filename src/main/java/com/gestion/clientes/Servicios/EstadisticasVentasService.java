@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.List;
 
 @Service
 public class EstadisticasVentasService {
@@ -38,14 +39,41 @@ public class EstadisticasVentasService {
     public record ProductoMasVendidoDTO(
 
             Long productoId,
-
             String nombre,
-
             long unidadesVendidas,
-
             long unidadesOnline,
-
             long unidadesFisicas
+
+    ) {}
+
+    // ============================================
+    // PRODUCTO VENDIDO
+    // ============================================
+
+    public record ProductoVendidoDTO(
+
+            Long productoId,
+            String nombre,
+            long unidadesVendidas,
+            long unidadesOnline,
+            long unidadesFisicas
+
+    ) {}
+
+    // ============================================
+    // LISTADO COMPLETO DE PRODUCTOS VENDIDOS
+    // ============================================
+
+    public record ProductosVendidosDTO(
+
+            int anio,
+            int mes,
+            String zonaHoraria,
+
+            long totalProductos,
+            long totalUnidades,
+
+            List<ProductoVendidoDTO> productos
 
     ) {}
 
@@ -56,29 +84,21 @@ public class EstadisticasVentasService {
     public record EstadisticasVentasDTO(
 
             int anio,
-
             int mes,
-
             String zonaHoraria,
 
             long totalVentas,
-
             long valesAprobados,
-
             long ventasFisicas,
 
             long unidadesVendidas,
-
             long unidadesOnline,
-
             long unidadesFisicas,
 
             BigDecimal valorProductosUsd,
-
             BigDecimal valorProductosCup,
 
             long operacionesSinValorCup,
-
             long valesConFechaEstimada,
 
             ProductoMasVendidoDTO productoMasVendido
@@ -86,15 +106,19 @@ public class EstadisticasVentasService {
     ) {}
 
     // ============================================
-    // CONSULTA GENERAL DE ESTADISTICAS
+    // CONSULTA BASE COMPARTIDA
     // ============================================
 
-    private static final String SQL = """
+    private static final String SQL_BASE = """
 
         WITH vales_mes AS (
 
             SELECT id,
-                   COALESCE(fecha_aprobacion, fecha_creacion) AS fecha,
+                   COALESCE(
+                       fecha_aprobacion,
+                       fecha_creacion
+                   ) AS fecha,
+
                    fecha_aprobacion,
                    subtotal_productos,
                    subtotal_productos_cup
@@ -104,6 +128,7 @@ public class EstadisticasVentasService {
             WHERE estado = 'APROBADO'
 
               AND (
+
                     (fecha_aprobacion >= :inicio
                      AND fecha_aprobacion < :fin)
 
@@ -132,6 +157,7 @@ public class EstadisticasVentasService {
               AND fecha_movimiento >= :inicio
 
               AND fecha_movimiento < :fin
+
         ),
 
         lineas AS (
@@ -145,7 +171,8 @@ public class EstadisticasVentasService {
 
             FROM public.pedido_detalles d
 
-            JOIN vales_mes v ON v.id = d.pedido_id
+            JOIN vales_mes v
+              ON v.id = d.pedido_id
 
             UNION ALL
 
@@ -157,7 +184,45 @@ public class EstadisticasVentasService {
                    'QR'
 
             FROM ventas_qr
+
         ),
+
+        productos_vendidos AS (
+
+            SELECT producto_id,
+
+                   SUM(cantidad) AS unidades,
+
+                   SUM(
+
+                       CASE WHEN origen = 'ONLINE'
+                       THEN cantidad ELSE 0 END
+
+                   ) AS online,
+
+                   SUM(
+
+                       CASE WHEN origen = 'QR'
+                       THEN cantidad ELSE 0 END
+
+                   ) AS fisicas
+
+            FROM lineas
+
+            GROUP BY producto_id
+
+        )
+
+        """;
+
+    // ============================================
+    // CONSULTA GENERAL DE ESTADISTICAS
+    // ============================================
+
+    private static final String SQL_ESTADISTICAS =
+            SQL_BASE + """
+
+        ,
 
         resumen_vales AS (
 
@@ -180,6 +245,7 @@ public class EstadisticasVentasService {
                    ) AS fecha_estimada
 
             FROM vales_mes
+
         ),
 
         resumen_qr AS (
@@ -199,6 +265,7 @@ public class EstadisticasVentasService {
                    ) AS sin_cup
 
             FROM ventas_qr
+
         ),
 
         resumen_unidades AS (
@@ -208,45 +275,45 @@ public class EstadisticasVentasService {
                    ) AS unidades,
 
                    COALESCE(
+
                        SUM(
+
                            CASE WHEN origen = 'ONLINE'
                            THEN cantidad ELSE 0 END
+
                        ), 0
+
                    ) AS online,
 
                    COALESCE(
+
                        SUM(
+
                            CASE WHEN origen = 'QR'
                            THEN cantidad ELSE 0 END
+
                        ), 0
+
                    ) AS fisicas
 
             FROM lineas
+
         ),
 
         producto_top AS (
 
             SELECT producto_id,
+                   unidades,
+                   online,
+                   fisicas
 
-                   SUM(cantidad) AS unidades,
+            FROM productos_vendidos
 
-                   SUM(
-                       CASE WHEN origen = 'ONLINE'
-                       THEN cantidad ELSE 0 END
-                   ) AS online,
-
-                   SUM(
-                       CASE WHEN origen = 'QR'
-                       THEN cantidad ELSE 0 END
-                   ) AS fisicas
-
-            FROM lineas
-
-            GROUP BY producto_id
-
-            ORDER BY unidades DESC, producto_id ASC
+            ORDER BY unidades DESC,
+                     producto_id ASC
 
             LIMIT 1
+
         )
 
         SELECT v.ventas + q.ventas AS total_ventas,
@@ -261,20 +328,28 @@ public class EstadisticasVentasService {
 
                u.fisicas AS unidades_fisicas,
 
-               v.valor_usd + q.valor_usd AS valor_productos_usd,
+               v.valor_usd + q.valor_usd
+                   AS valor_productos_usd,
 
                CASE WHEN v.sin_cup + q.sin_cup = 0
+
                     THEN v.valor_cup + q.valor_cup
+
                     ELSE NULL
+
                END AS valor_productos_cup,
 
-               v.sin_cup + q.sin_cup AS operaciones_sin_cup,
+               v.sin_cup + q.sin_cup
+                   AS operaciones_sin_cup,
 
-               v.fecha_estimada AS vales_fecha_estimada,
+               v.fecha_estimada
+                   AS vales_fecha_estimada,
 
-               t.producto_id AS top_producto_id,
+               t.producto_id
+                   AS top_producto_id,
 
                (
+
                    SELECT l.nombre
 
                    FROM lineas l
@@ -307,7 +382,55 @@ public class EstadisticasVentasService {
         """;
 
     // ============================================
-    // CONSULTAR ESTADISTICAS POR MES Y AÑO
+    // CONSULTA DE TODOS LOS PRODUCTOS VENDIDOS
+    // ============================================
+
+    private static final String SQL_PRODUCTOS_VENDIDOS =
+            SQL_BASE + """
+
+        ,
+
+        nombres_recientes AS (
+
+            SELECT DISTINCT ON (producto_id)
+
+                   producto_id,
+                   nombre
+
+            FROM lineas
+
+            ORDER BY producto_id ASC,
+                     fecha DESC,
+                     origen ASC,
+                     venta_id DESC,
+                     nombre ASC
+
+        )
+
+        SELECT p.producto_id,
+
+               n.nombre,
+
+               p.unidades AS unidades_vendidas,
+
+               p.online AS unidades_online,
+
+               p.fisicas AS unidades_fisicas
+
+        FROM productos_vendidos p
+
+        JOIN nombres_recientes n
+
+          ON n.producto_id = p.producto_id
+
+        ORDER BY p.unidades DESC,
+
+                 p.producto_id ASC
+
+        """;
+
+    // ============================================
+    // CONSULTAR ESTADISTICAS MENSUALES
     // ============================================
 
     public EstadisticasVentasDTO consultar(
@@ -318,66 +441,38 @@ public class EstadisticasVentasService {
 
     ) {
 
-        YearMonth periodo = obtenerPeriodo(anio, mes);
-
-        // Inicio del mes seleccionado en horario de Cuba.
-
-        OffsetDateTime inicio = periodo
-
-                .atDay(1)
-
-                .atStartOfDay(ZONA_TIENDA)
-
-                .toOffsetDateTime();
-
-        // Inicio del siguiente mes.
-
-        OffsetDateTime fin = periodo
-
-                .plusMonths(1)
-
-                .atDay(1)
-
-                .atStartOfDay(ZONA_TIENDA)
-
-                .toOffsetDateTime();
+        YearMonth periodo =
+                obtenerPeriodo(anio, mes);
 
         MapSqlParameterSource parametros =
-
-                new MapSqlParameterSource()
-
-                        .addValue("inicio", inicio)
-
-                        .addValue("fin", fin);
-
-        // ========================================
-        // EJECUTAR CONSULTA
-        // ========================================
+                obtenerParametros(periodo);
 
         return jdbc.queryForObject(
 
-                SQL,
+                SQL_ESTADISTICAS,
 
                 parametros,
 
                 (rs, rowNum) -> {
 
                     Long productoId = rs.getObject(
+
                             "top_producto_id",
+
                             Long.class
+
                     );
 
                     ProductoMasVendidoDTO productoMasVendido =
                             null;
 
                     // ====================================
-                    // OBTENER PRODUCTO MAS VENDIDO
+                    // PRODUCTO MAS VENDIDO
                     // ====================================
 
                     if (productoId != null) {
 
                         productoMasVendido =
-
                                 new ProductoMasVendidoDTO(
 
                                         productoId,
@@ -397,11 +492,12 @@ public class EstadisticasVentasService {
                                         rs.getLong(
                                                 "top_fisicas"
                                         )
+
                                 );
                     }
 
                     // ====================================
-                    // CONSTRUIR RESPUESTA
+                    // RESPUESTA GENERAL
                     // ====================================
 
                     return new EstadisticasVentasDTO(
@@ -453,9 +549,145 @@ public class EstadisticasVentasService {
                             ),
 
                             productoMasVendido
+
                     );
+
                 }
+
         );
+
+    }
+
+    // ============================================
+    // CONSULTAR TODOS LOS PRODUCTOS VENDIDOS
+    // ============================================
+
+    public ProductosVendidosDTO consultarProductosVendidos(
+
+            Integer anio,
+
+            Integer mes
+
+    ) {
+
+        YearMonth periodo =
+                obtenerPeriodo(anio, mes);
+
+        MapSqlParameterSource parametros =
+                obtenerParametros(periodo);
+
+        List<ProductoVendidoDTO> productos =
+                jdbc.query(
+
+                        SQL_PRODUCTOS_VENDIDOS,
+
+                        parametros,
+
+                        (rs, rowNum) ->
+
+                                new ProductoVendidoDTO(
+
+                                        rs.getLong(
+                                                "producto_id"
+                                        ),
+
+                                        rs.getString(
+                                                "nombre"
+                                        ),
+
+                                        rs.getLong(
+                                                "unidades_vendidas"
+                                        ),
+
+                                        rs.getLong(
+                                                "unidades_online"
+                                        ),
+
+                                        rs.getLong(
+                                                "unidades_fisicas"
+                                        )
+
+                                )
+
+                );
+
+        // ========================================
+        // TOTAL DE PRODUCTOS DIFERENTES
+        // ========================================
+
+        long totalProductos =
+                productos.size();
+
+        // ========================================
+        // TOTAL DE UNIDADES VENDIDAS
+        // ========================================
+
+        long totalUnidades = productos
+
+                .stream()
+
+                .mapToLong(
+                        ProductoVendidoDTO::unidadesVendidas
+                )
+
+                .sum();
+
+        // ========================================
+        // DEVOLVER LISTADO COMPLETO
+        // ========================================
+
+        return new ProductosVendidosDTO(
+
+                periodo.getYear(),
+
+                periodo.getMonthValue(),
+
+                ZONA_TIENDA.getId(),
+
+                totalProductos,
+
+                totalUnidades,
+
+                List.copyOf(productos)
+
+        );
+
+    }
+
+    // ============================================
+    // OBTENER PARAMETROS DEL PERIODO
+    // ============================================
+
+    private MapSqlParameterSource obtenerParametros(
+
+            YearMonth periodo
+
+    ) {
+
+        OffsetDateTime inicio = periodo
+
+                .atDay(1)
+
+                .atStartOfDay(ZONA_TIENDA)
+
+                .toOffsetDateTime();
+
+        OffsetDateTime fin = periodo
+
+                .plusMonths(1)
+
+                .atDay(1)
+
+                .atStartOfDay(ZONA_TIENDA)
+
+                .toOffsetDateTime();
+
+        return new MapSqlParameterSource()
+
+                .addValue("inicio", inicio)
+
+                .addValue("fin", fin);
+
     }
 
     // ============================================
@@ -471,11 +703,12 @@ public class EstadisticasVentasService {
     ) {
 
         // Si no se indica periodo,
-        // consultar automaticamente el mes actual.
+        // consultar el mes actual de Cuba.
 
         if (anio == null && mes == null) {
 
             return YearMonth.now(ZONA_TIENDA);
+
         }
 
         if (
@@ -499,9 +732,13 @@ public class EstadisticasVentasService {
                     HttpStatus.BAD_REQUEST,
 
                     "Debes indicar un año y un mes válidos."
+
             );
+
         }
 
         return YearMonth.of(anio, mes);
+
     }
+
 }

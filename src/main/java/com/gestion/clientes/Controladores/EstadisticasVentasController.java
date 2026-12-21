@@ -23,6 +23,7 @@ public class EstadisticasVentasController {
     ) {
 
         this.estadisticasVentasService = estadisticasVentasService;
+
     }
 
     // ============================================
@@ -50,8 +51,11 @@ public class EstadisticasVentasController {
         EstadisticasVentasService.EstadisticasVentasDTO resultado =
 
                 estadisticasVentasService.consultar(
+
                         anio,
+
                         mes
+
                 );
 
         return ResponseEntity.ok()
@@ -59,6 +63,47 @@ public class EstadisticasVentasController {
                 .cacheControl(CacheControl.noStore())
 
                 .body(resultado);
+
+    }
+
+    // ============================================
+    // CONSULTAR TODOS LOS PRODUCTOS VENDIDOS
+    // ============================================
+
+    @GetMapping("/ventas/productos")
+    public ResponseEntity<EstadisticasVentasService.ProductosVendidosDTO>
+            consultarProductosVendidos(
+
+                    @RequestParam(
+                            name = "anio",
+                            required = false
+                    )
+                    Integer anio,
+
+                    @RequestParam(
+                            name = "mes",
+                            required = false
+                    )
+                    Integer mes
+
+            ) {
+
+        EstadisticasVentasService.ProductosVendidosDTO resultado =
+
+                estadisticasVentasService.consultarProductosVendidos(
+
+                        anio,
+
+                        mes
+
+                );
+
+        return ResponseEntity.ok()
+
+                .cacheControl(CacheControl.noStore())
+
+                .body(resultado);
+
     }
 
     // ============================================
@@ -85,8 +130,13 @@ public class EstadisticasVentasController {
                 .cacheControl(CacheControl.noStore())
 
                 .body(Map.of(
+
                         "mensaje",
+
                         mensaje
+
                 ));
+
     }
+
 }
