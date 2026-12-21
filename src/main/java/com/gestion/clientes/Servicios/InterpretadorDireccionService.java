@@ -129,7 +129,13 @@ public class InterpretadorDireccionService {
 
         // El vale conserva el texto del cliente, no los alias del mapa.
         String original = direccion.strip();
-        String texto = original.replaceAll("\\s+", " ").trim();
+        String texto = original
+        .replaceAll("\\s+", " ")
+        .trim()
+        .replaceAll(
+                "(?iu)(?<![\\p{L}\\p{N}])c\\s*[./]\\s*(?=\\d)",
+                "Calle "
+        );
 
         PartesContexto prefijo = extraerLocalidadInicial(texto);
         texto = prefijo.calle();
