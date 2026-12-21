@@ -813,283 +813,303 @@ public class PedidoService {
     // GENERAR MENSAJE PARA WHATSAPP
     // ============================================
 
-    private String generarMensajeWhatsApp(
+    private String generarMensajeWhatsApp(Pedido pedido,String urlConsulta) {// ============================================
+// FORMATEAR IMPORTES PARA WHATSAPP
+// ============================================
 
-            Pedido pedido,
+private static String formatearCupWhatsApp(
+        BigDecimal importe
+) {
 
-            String urlConsulta
+    return importe.stripTrailingZeros()
+            .toPlainString() + " CUP";
+}
 
-    ) {
+private static String formatearImporteWhatsApp(
 
-        StringBuilder mensaje = new StringBuilder();
+        BigDecimal importeUsd,
 
-        mensaje.append(
-                "🛍️ *CANASTILLA DE ANYI FASHION*\n\n"
-        );
+        BigDecimal importeCup
 
-        mensaje.append("📋 *Pedido ")
+) {
 
-                .append(pedido.getNumero())
+    String resultado = "$"
+
+            + importeUsd.setScale(
+                    2,
+                    RoundingMode.HALF_UP
+            ).toPlainString()
+
+            + " USD";
+
+    if (importeCup != null) {
+
+        resultado += " ("
+
+                + formatearCupWhatsApp(importeCup)
+
+                + ")";
+    }
+
+    return resultado;
+}
+
+// ============================================
+// GENERAR MENSAJE PARA WHATSAPP
+// ============================================
+
+private String generarMensajeWhatsApp(
+
+        Pedido pedido,
+
+        String urlConsulta
+
+) {
+
+    StringBuilder mensaje = new StringBuilder();
+
+    mensaje.append(
+            "🛍️ *CANASTILLA DE ANYI FASHION*\n\n"
+    );
+
+    mensaje.append("📋 *Pedido ")
+
+            .append(pedido.getNumero())
+
+            .append("*\n");
+
+    mensaje.append("Estado: ")
+
+            .append(estadoParaCliente(pedido))
+
+            .append("\n\n");
+
+    // ========================================
+    // PRODUCTOS
+    // ========================================
+
+    mensaje.append("📦 *PRODUCTOS*\n\n");
+
+    for (PedidoDetalle detalle : pedido.getDetalles()) {
+
+        mensaje.append("▪ *")
+
+                .append(detalle.getNombre())
 
                 .append("*\n");
 
-        mensaje.append("Estado: ")
+        boolean esUnidad = detalle.getTalla() != null
 
-                .append(estadoParaCliente(pedido))
+                && "Unidad".equalsIgnoreCase(
+                        detalle.getTalla().trim()
+                );
 
-                .append("\n\n");
+        if (!esUnidad && detalle.getTalla() != null
 
-        // ============================================
-        // PRODUCTOS
-        // ============================================
+                && !detalle.getTalla().isBlank()) {
 
-        mensaje.append("📦 *PRODUCTOS*\n\n");
+            mensaje.append("Talla: ")
 
-        for (PedidoDetalle detalle : pedido.getDetalles()) {
-
-            mensaje.append("▪ *")
-
-                    .append(detalle.getNombre())
-
-                    .append("*\n");
-
-            // Si la talla es Unidad,
-            // no mostrar talla ni color.
-
-            boolean esUnidad = detalle.getTalla() != null
-
-                    && "Unidad".equalsIgnoreCase(
-                            detalle.getTalla().trim()
-                    );
-
-            if (!esUnidad && detalle.getTalla() != null
-
-                    && !detalle.getTalla().isBlank()) {
-
-                mensaje.append("Talla: ")
-
-                        .append(detalle.getTalla())
-
-                        .append("\n");
-            }
-
-            if (!esUnidad && detalle.getColor() != null
-
-                    && !detalle.getColor().isBlank()) {
-
-                mensaje.append("Color: ")
-
-                        .append(detalle.getColor())
-
-                        .append("\n");
-            }
-
-            mensaje.append("Cantidad: ")
-
-                    .append(detalle.getCantidad())
+                    .append(detalle.getTalla())
 
                     .append("\n");
-
-            mensaje.append("Precio unitario: ")
-
-                    .append(
-                            detalle.getPrecioUnitario()
-                                    .toPlainString()
-                    )
-
-                    .append(" USD");
-
-            if (detalle.getPrecioUnitarioCup() != null) {
-
-                mensaje.append(" / ")
-
-                        .append(
-                                detalle.getPrecioUnitarioCup()
-                                        .toPlainString()
-                        )
-
-                        .append(" CUP");
-            }
-
-            mensaje.append("\nSubtotal: ")
-
-                    .append(
-                            detalle.getSubtotal()
-                                    .toPlainString()
-                    )
-
-                    .append(" USD");
-
-            if (detalle.getSubtotalCup() != null) {
-
-                mensaje.append(" / ")
-
-                        .append(
-                                detalle.getSubtotalCup()
-                                        .toPlainString()
-                        )
-
-                        .append(" CUP");
-            }
-
-            mensaje.append("\n\n");
         }
 
-        // ============================================
-        // TOTAL DE PRODUCTOS
-        // ============================================
+        if (!esUnidad && detalle.getColor() != null
 
-        mensaje.append("💰 *Total a pagar:*\n")
+                && !detalle.getColor().isBlank()) {
+
+            mensaje.append("Color: ")
+
+                    .append(detalle.getColor())
+
+                    .append("\n");
+        }
+
+        mensaje.append("Cantidad: ")
+
+                .append(detalle.getCantidad())
+
+                .append("\n");
+
+        mensaje.append("Precio unitario: ")
 
                 .append(
-                        pedido.getSubtotalProductos()
-                                .toPlainString()
+                        formatearImporteWhatsApp(
+
+                                detalle.getPrecioUnitario(),
+
+                                detalle.getPrecioUnitarioCup()
+                        )
                 )
 
-                .append(" USD\n");
+                .append("\n");
 
-        if (pedido.getSubtotalProductosCup() != null) {
+        mensaje.append("Subtotal: ")
 
-            mensaje.append(
+                .append(
+                        formatearImporteWhatsApp(
+
+                                detalle.getSubtotal(),
+
+                                detalle.getSubtotalCup()
+                        )
+                )
+
+                .append("\n\n");
+    }
+
+    // ========================================
+    // TOTAL DE PRODUCTOS
+    // ========================================
+
+    mensaje.append("💰 *Total a pagar:*\n")
+
+            .append(
+                    formatearImporteWhatsApp(
+
+                            pedido.getSubtotalProductos(),
+
                             pedido.getSubtotalProductosCup()
-                                    .toPlainString()
+                    )
+            )
+
+            .append("\n\n");
+
+    // ========================================
+    // INFORMACION DE ENTREGA
+    // ========================================
+
+    if (pedido.isPagaMensajeria()) {
+
+        mensaje.append(
+                "🚚 *ENTREGA A DOMICILIO*\n"
+        );
+
+        // No mostrar distancia al cliente.
+
+        if (pedido.getCostoMensajeria() != null) {
+
+            mensaje.append("Mensajería: ")
+
+                    .append(
+                            formatearCupWhatsApp(
+                                    pedido.getCostoMensajeria()
+                            )
                     )
 
-                    .append(" CUP\n");
-        }
-
-        mensaje.append("\n");
-
-        // ============================================
-        // INFORMACION DE ENTREGA
-        // ============================================
-
-        if (pedido.isPagaMensajeria()) {
-
-            mensaje.append(
-                    "🚚 *ENTREGA A DOMICILIO*\n"
-            );
-
-            if (pedido.getCostoMensajeria() != null) {
-
-                mensaje.append("Mensajería: ")
-
-                        .append(
-                                pedido.getCostoMensajeria()
-                                        .toPlainString()
-                        )
-
-                        .append(" CUP\n");
-
-            } else {
-
-                mensaje.append(
-                        "Mensajería: pendiente de cotización.\n"
-                );
-            }
-
-            mensaje.append("📍 Dirección: ")
-
-                    .append(pedido.getDireccionEntrega())
-
                     .append("\n");
-
-            if (pedido.getReferenciaEntrega() != null) {
-
-                mensaje.append("Referencia: ")
-
-                        .append(pedido.getReferenciaEntrega())
-
-                        .append("\n");
-            }
 
         } else {
 
             mensaje.append(
-                    "🏪 *RECOGIDA EN TIENDA*\n"
-            );
-
-            mensaje.append(
-                    "Mensajería: No aplica.\n"
-            );
-
-            mensaje.append("📍 Dirección: ")
-
-                    .append(pedido.getDireccionRecogida())
-
-                    .append("\n");
-        }
-
-        // ============================================
-        // TOTAL GENERAL
-        // ============================================
-
-        if (pedido.getTotalCup() != null) {
-
-            mensaje.append("\n💵 *Total a pagar en CUP: ")
-
-                    .append(
-                            pedido.getTotalCup().toPlainString()
-                    )
-
-                    .append(" CUP*\n");
-
-        } else if (
-
-                pedido.getSubtotalProductosCup() != null
-
-                && pedido.isPagaMensajeria()
-
-        ) {
-
-            mensaje.append(
-
-                    "\nTotal en CUP pendiente de mensajería.\n"
+                    "Mensajería: pendiente de cotización.\n"
             );
         }
 
-        // ============================================
-        // DATOS DEL CLIENTE
-        // ============================================
+        mensaje.append("📍 Dirección: ")
 
-        mensaje.append("\n👤 *DATOS DEL CLIENTE*\n");
-
-        mensaje.append("Nombre: ")
-
-                .append(pedido.getNombreCliente())
-
-                .append(" ")
-
-                .append(pedido.getApellidoCliente())
+                .append(pedido.getDireccionEntrega())
 
                 .append("\n");
 
-        mensaje.append("📱 Teléfono: ")
+        if (pedido.getReferenciaEntrega() != null) {
 
-                .append(pedido.getTelefono())
+            mensaje.append("Referencia: ")
+
+                    .append(pedido.getReferenciaEntrega())
+
+                    .append("\n");
+        }
+
+    } else {
+
+        mensaje.append(
+                "🏪 *RECOGIDA EN TIENDA*\n"
+        );
+
+        mensaje.append(
+                "Mensajería: No aplica.\n"
+        );
+
+        mensaje.append("📍 Dirección: ")
+
+                .append(pedido.getDireccionRecogida())
 
                 .append("\n");
-
-        if (pedido.getObservaciones() != null) {
-
-            mensaje.append("📝 Observaciones: ")
-
-                    .append(pedido.getObservaciones())
-
-                    .append("\n");
-        }
-
-        if (urlConsulta != null) {
-
-            mensaje.append("\n🔗 *Consultar vale:*\n")
-
-                    .append(urlConsulta)
-
-                    .append("\n");
-        }
-
-        return mensaje.toString();
     }
+
+    // ========================================
+    // TOTAL GENERAL
+    // ========================================
+
+    if (pedido.getTotalCup() != null) {
+
+        mensaje.append("\n💵 *Total a pagar en CUP: ")
+
+                .append(
+                        formatearCupWhatsApp(
+                                pedido.getTotalCup()
+                        )
+                )
+
+                .append("*\n");
+
+    } else if (
+
+            pedido.getSubtotalProductosCup() != null
+
+            && pedido.isPagaMensajeria()
+
+    ) {
+
+        mensaje.append(
+                "\nTotal en CUP pendiente de mensajería.\n"
+        );
+    }
+
+    // ========================================
+    // DATOS DEL CLIENTE
+    // ========================================
+
+    mensaje.append("\n👤 *DATOS DEL CLIENTE*\n");
+
+    mensaje.append("Nombre: ")
+
+            .append(pedido.getNombreCliente())
+
+            .append(" ")
+
+            .append(pedido.getApellidoCliente())
+
+            .append("\n");
+
+    mensaje.append("📱 Teléfono: ")
+
+            .append(pedido.getTelefono())
+
+            .append("\n");
+
+    if (pedido.getObservaciones() != null) {
+
+        mensaje.append("📝 Observaciones: ")
+
+                .append(pedido.getObservaciones())
+
+                .append("\n");
+    }
+
+    if (urlConsulta != null) {
+
+        mensaje.append("\n🔗 *Consultar vale:*\n")
+
+                .append(urlConsulta)
+
+                .append("\n");
+    }
+
+    return mensaje.toString();
+}
 
     // ============================================
     // ESTADO VISIBLE PARA EL CLIENTE
