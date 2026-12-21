@@ -82,6 +82,19 @@ public class InterseccionesCallesService {
     private final Map<String, List<Tramo>> indice =
             new HashMap<>();
 
+    private final MunicipiosHabanaService municipios;
+
+    private final Map<String, Set<String>> variantesNumericas =
+            new HashMap<>();
+
+    private static final Pattern CALLE_NUMERICA =
+            Pattern.compile(
+                    "^(\\d+)(?:\\s*(?:ra|ro|da|do|ta|to|ma|mo|va|vo|na|no|er|º|ª))?\\s*([a-z])?$"
+            );
+
+    private static final Pattern CALLE_ORDINAL_EN_LETRAS =
+            Pattern.compile("^([a-z]+)(?:\\s+([a-z]))?$");
+
     private boolean disponible;
 
     // ============================================
@@ -176,7 +189,10 @@ public class InterseccionesCallesService {
     // CARGAR MAPA LOCAL
     // ============================================
 
-    public InterseccionesCallesService() {
+    public InterseccionesCallesService(
+            MunicipiosHabanaService municipios
+    ) {
+        this.municipios = municipios;
 
         try (InputStream recurso =
                      InterseccionesCallesService.class
@@ -192,6 +208,16 @@ public class InterseccionesCallesService {
             }
 
             cargar(recurso);
+
+            for (String clave : indice.keySet()) {
+                String equivalente = claveCalleNumerica(clave);
+
+                if (equivalente != null) {
+                    variantesNumericas
+                            .computeIfAbsent(equivalente, k -> new TreeSet<>())
+                            .add(clave);
+                }
+            }
 
             disponible =
                     !nodos.isEmpty() &&
@@ -211,6 +237,7 @@ public class InterseccionesCallesService {
             nodos.clear();
 
             indice.clear();
+            variantesNumericas.clear();
 
             disponible = false;
 
@@ -382,13 +409,40 @@ public class InterseccionesCallesService {
     // ============================================
 
     public List<ResultadoCuadra> buscar(
-
             String callePrincipal,
-
             String primeraEntrecalle,
-
             String segundaEntrecalle
+    ) {
+        return buscar(callePrincipal, primeraEntrecalle, segundaEntrecalle, null);
+    }
 
+    public List<ResultadoCuadra> buscar(
+            String callePrincipal,
+            String primeraEntrecalle,
+            String segundaEntrecalle,
+            String municipioIndicado
+    ) {
+        List<ResultadoCuadra> exactas = buscarInterno(
+                callePrincipal, primeraEntrecalle, segundaEntrecalle,
+                municipioIndicado, false
+        );
+
+        if (!exactas.isEmpty()) {
+            return exactas;
+        }
+
+        return buscarInterno(
+                callePrincipal, primeraEntrecalle, segundaEntrecalle,
+                municipioIndicado, true
+        );
+    }
+
+    private List<ResultadoCuadra> buscarInterno(
+            String callePrincipal,
+            String primeraEntrecalle,
+            String segundaEntrecalle,
+            String municipioIndicado,
+            boolean permitirVariantesNumericas
     ) {
 
         if (
@@ -409,13 +463,13 @@ public class InterseccionesCallesService {
         // Buscar nombres exactos o similares.
 
         List<Nombre> principales =
-                resolverNombres(callePrincipal);
+                resolverNombres(callePrincipal, permitirVariantesNumericas);
 
         List<Nombre> primeras =
-                resolverNombres(primeraEntrecalle);
+                resolverNombres(primeraEntrecalle, permitirVariantesNumericas);
 
         List<Nombre> segundas =
-                resolverNombres(segundaEntrecalle);
+                resolverNombres(segundaEntrecalle, permitirVariantesNumericas);
 
         if (
 
@@ -602,6 +656,20 @@ public class InterseccionesCallesService {
 
         for (CuadraEncontrada encontrada : encontradas) {
 
+            if (municipioIndicado != null) {
+                Punto punto = encontrada.candidato().punto();
+                String municipioReal = municipios.municipioDe(
+                        punto.latitud(), punto.longitud()
+                );
+
+                if (municipioReal == null
+                        || !Arrays.asList(municipioReal.split(" / "))
+                                .contains(municipioIndicado)) {
+                    continue;
+                }
+            }
+
+
             boolean repetida =
 
                     unicas.stream().anyMatch(
@@ -650,7 +718,11 @@ public class InterseccionesCallesService {
                                 RoundingMode.HALF_UP
                         ),
 
-                        c.descripcion(),
+                        municipios.agregarMunicipio(
+                                c.descripcion(),
+                                c.candidato().punto().latitud(),
+                                c.candidato().punto().longitud()
+                        ),
 
                         BigDecimal.valueOf(
 
@@ -726,9 +798,8 @@ public class InterseccionesCallesService {
     // ============================================
 
     private List<Nombre> resolverNombres(
-
-            String texto
-
+            String texto,
+            boolean permitirVariantesNumericas
     ) {
 
         String clave = normalizar(texto);
@@ -736,6 +807,27 @@ public class InterseccionesCallesService {
         if (clave.isBlank()) {
 
             return List.of();
+        }
+
+        // Cada variante conserva su propio grafo geográfico.
+        // Se comprueban todas las intersecciones reales.
+        String equivalente = claveCalleNumerica(clave);
+
+        if (equivalente != null && permitirVariantesNumericas) {
+            return variantesNumericas
+                    .getOrDefault(equivalente, Set.of())
+                    .stream()
+                    .map(variante -> new Nombre(
+                            variante,
+                            variante.equals(clave)
+                                    ? texto.strip()
+                                    : "Calle " + variante.toUpperCase(Locale.ROOT),
+                            variante.equals(clave) ? 0 : 1
+                    ))
+                    .sorted(Comparator
+                            .comparingInt(Nombre::errores)
+                            .thenComparing(Nombre::clave))
+                    .toList();
         }
 
         // ========================================
@@ -755,6 +847,10 @@ public class InterseccionesCallesService {
                             0
                     )
             );
+        }
+
+        if (equivalente != null) {
+            return List.of();
         }
 
         // No corregir nombres demasiado cortos
@@ -861,6 +957,43 @@ public class InterseccionesCallesService {
         );
 
         return similares;
+    }
+
+    // ============================================
+    // EQUIVALENCIAS DE CALLES NUMERICAS
+    // ============================================
+
+    private static String claveCalleNumerica(String clave) {
+        Matcher numerica = CALLE_NUMERICA.matcher(clave);
+
+        if (numerica.matches()) {
+            return numerica.group(1) + ":"
+                    + Objects.toString(numerica.group(2), "");
+        }
+
+        Matcher ordinal = CALLE_ORDINAL_EN_LETRAS.matcher(clave);
+
+        if (!ordinal.matches()) {
+            return null;
+        }
+
+        String numero = switch (ordinal.group(1)) {
+            case "primera", "primero", "primer" -> "1";
+            case "segunda", "segundo" -> "2";
+            case "tercera", "tercero", "tercer" -> "3";
+            case "cuarta", "cuarto" -> "4";
+            case "quinta", "quinto" -> "5";
+            case "sexta", "sexto" -> "6";
+            case "septima", "septimo" -> "7";
+            case "octava", "octavo" -> "8";
+            case "novena", "noveno" -> "9";
+            case "decima", "decimo" -> "10";
+            default -> null;
+        };
+
+        return numero == null
+                ? null
+                : numero + ":" + Objects.toString(ordinal.group(2), "");
     }
 
     // ============================================

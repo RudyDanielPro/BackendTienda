@@ -53,6 +53,7 @@ public class GeocodificacionService {
     private final InterpretadorDireccionService interpretador;
     private final InterseccionesCallesService intersecciones;
     private final ZonaMensajeriaService zonaMensajeria;
+    private final MunicipiosHabanaService municipios;
 
     private final String apiKey;
     private final String tiendaLatitud;
@@ -79,6 +80,7 @@ public class GeocodificacionService {
             InterseccionesCallesService intersecciones,
 
             ZonaMensajeriaService zonaMensajeria,
+            MunicipiosHabanaService municipios,
 
             @Value("${GEOAPIFY_API_KEY:}")
             String apiKey,
@@ -98,6 +100,7 @@ public class GeocodificacionService {
         this.interpretador = interpretador;
         this.intersecciones = intersecciones;
         this.zonaMensajeria = zonaMensajeria;
+        this.municipios = municipios;
 
         this.apiKey = apiKey;
         this.tiendaLatitud = tiendaLatitud;
@@ -168,7 +171,8 @@ public class GeocodificacionService {
 
                                 datos.primeraEntrecalle(),
 
-                                datos.segundaEntrecalle()
+                                datos.segundaEntrecalle(),
+                                datos.municipioIndicado()
 
                         ).stream()
 
@@ -253,31 +257,9 @@ public class GeocodificacionService {
             );
         }
 
-        // ========================================
-        // SIN CUADRA Y SIN NUMERO
-        // ========================================
-
-        if (
-
-                datos.tieneEntreCalles()
-
-                && locales.isEmpty()
-
-                && !datos.tieneNumero()
-
-        ) {
-
-            return respuesta(
-
-                    datos.original(),
-
-                    List.of(),
-
-                    "No pudimos localizar ambas esquinas. "
-                            + "Comprueba los nombres de las calles "
-                            + "o ajusta el destino en el mapa."
-            );
-        }
+        // Si el mapa local no reconoce ambas esquinas,
+        // permitir una única consulta externa como respaldo.
+        // Un resultado de calle nunca verifica la cuadra.
 
         // ========================================
         // GEOAPIFY COMO ALTERNATIVA
@@ -336,6 +318,31 @@ public class GeocodificacionService {
                                 + "Comprueba la dirección "
                                 + "o marca un punto dentro de la provincia."
                 );
+            }
+
+            if (datos.municipioIndicado() != null) {
+                externos = externos.stream()
+                        .filter(c -> {
+                            String municipioReal = municipios.municipioDe(
+                                    c.latitud().doubleValue(),
+                                    c.longitud().doubleValue()
+                            );
+
+                            return municipioReal != null
+                                    && List.of(municipioReal.split(" / "))
+                                            .contains(datos.municipioIndicado());
+                        })
+                        .toList();
+
+                if (externos.isEmpty() && locales.isEmpty()) {
+                    return respuesta(
+                            datos.original(),
+                            List.of(),
+                            "No encontramos la dirección en el municipio "
+                                    + datos.municipioIndicado()
+                                    + ". Comprueba el municipio o marca el destino en el mapa."
+                    );
+                }
             }
 
         } catch (ResponseStatusException e) {
@@ -454,6 +461,36 @@ public class GeocodificacionService {
                         "Encontramos una posible vivienda, "
                                 + "pero no pudimos verificar las entrecalles. "
                                 + "Comprueba el punto de entrega."
+                );
+            }
+
+            // Si no se pudo comprobar la cuadra, ofrecer
+            // únicamente una referencia de la calle correcta.
+            // El frontend debe exigir confirmación en el mapa.
+            List<CandidatoDireccion> referencias = externos.stream()
+                    .filter(c -> !c.calle().isBlank()
+                            && normalizarCalle(c.calle()).equals(
+                                    normalizarCalle(datos.callePrincipal())
+                            ))
+                    .map(c -> new CandidatoDireccion(
+                            c.latitud(),
+                            c.longitud(),
+                            c.direccionEncontrada(),
+                            c.calle(),
+                            c.numero(),
+                            "referencia_calle",
+                            true,
+                            c.confianza(),
+                            c.fuente()
+                    ))
+                    .toList();
+
+            if (!referencias.isEmpty()) {
+                return respuesta(
+                        datos.original(),
+                        referencias,
+                        "Encontramos la calle, pero no pudimos verificar la cuadra. "
+                                + "Marca y confirma el destino exacto en el mapa."
                 );
             }
 
@@ -837,7 +874,11 @@ public class GeocodificacionService {
                                         RoundingMode.HALF_UP
                                 ),
 
-                                direccionEncontrada,
+                                municipios.agregarMunicipio(
+                                        direccionEncontrada,
+                                        latitud.doubleValue(),
+                                        longitud.doubleValue()
+                                ),
 
                                 calle,
 
