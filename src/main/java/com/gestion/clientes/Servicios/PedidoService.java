@@ -10,12 +10,9 @@ import com.gestion.clientes.Repositorios.ProductoRepository;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
-
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-
 import org.springframework.http.HttpStatus;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -34,6 +31,7 @@ public class PedidoService {
 
     private final TarifaMensajeriaService tarifaMensajeriaService;
     private final RutaMensajeriaService rutaMensajeriaService;
+    private final ZonaMensajeriaService zonaMensajeria;
     private final TasaCambioService tasaCambioService;
 
     private final ApplicationEventPublisher eventPublisher;
@@ -51,6 +49,8 @@ public class PedidoService {
 
             RutaMensajeriaService rutaMensajeriaService,
 
+            ZonaMensajeriaService zonaMensajeria,
+
             TasaCambioService tasaCambioService,
 
             ApplicationEventPublisher eventPublisher,
@@ -60,6 +60,7 @@ public class PedidoService {
 
             @Value("${TIENDA_URL_VALES:}")
             String urlVales
+
     ) {
 
         this.pedidoRepository = pedidoRepository;
@@ -70,6 +71,8 @@ public class PedidoService {
 
         this.rutaMensajeriaService =
                 rutaMensajeriaService;
+
+        this.zonaMensajeria = zonaMensajeria;
 
         this.tasaCambioService = tasaCambioService;
 
@@ -98,7 +101,6 @@ public class PedidoService {
 
     @Transactional
     public PedidoResponseDTO crear(
-
             CrearPedidoDTO solicitud
     ) {
 
@@ -111,20 +113,14 @@ public class PedidoService {
         }
 
         String nombre = requerido(
-
                 solicitud.nombre(),
-
                 "nombre",
-
                 100
         );
 
         String apellido = requerido(
-
                 solicitud.apellido(),
-
                 "apellido",
-
                 100
         );
 
@@ -166,11 +162,8 @@ public class PedidoService {
                 : null;
 
         String observaciones = opcional(
-
                 solicitud.observaciones(),
-
                 "observaciones",
-
                 500
         );
 
@@ -212,7 +205,6 @@ public class PedidoService {
         Optional<Pedido> anterior =
 
                 pedidoRepository.findByIdSolicitud(
-
                         solicitud.idSolicitud()
                 );
 
@@ -221,6 +213,7 @@ public class PedidoService {
             Pedido pedidoAnterior = anterior.get();
 
             Map<ClaveProducto, Integer> productosAnteriores =
+
                     new HashMap<>();
 
             for (PedidoDetalle detalle
@@ -295,13 +288,33 @@ public class PedidoService {
                 throw conflicto(
 
                         "El identificador ya pertenece "
-                        + "a otro pedido."
+                                + "a otro pedido."
                 );
             }
 
-            // Devuelve el vale original sin crear otro correo.
+            // Devolver el vale original sin crear otro correo.
 
             return generarRespuesta(pedidoAnterior);
+        }
+
+        // ============================================
+        // VALIDAR ZONA DE ENTREGA PARA PEDIDOS NUEVOS
+        // ============================================
+
+        // Solo se permite mensajeria dentro de
+        // la provincia de La Habana.
+        //
+        // Esta comprobacion es independiente del
+        // frontend, del mapa y de Geoapify.
+
+        if (mensajeria) {
+
+            zonaMensajeria.validarEntrega(
+
+                    latitud,
+
+                    longitud
+            );
         }
 
         // ============================================
@@ -311,8 +324,6 @@ public class PedidoService {
         BigDecimal tasaCambio =
 
                 tasaCambioService.obtenerTasaObligatoria();
-
-        // Esta tasa quedara guardada en el vale.
 
         // ============================================
         // CONSULTAR PRODUCTOS REALES
@@ -333,11 +344,8 @@ public class PedidoService {
                         .stream()
 
                         .collect(
-
                                 Collectors.toMap(
-
                                         Producto::getId,
-
                                         producto -> producto
                                 )
                         );
@@ -361,6 +369,7 @@ public class PedidoService {
             ClaveProducto clave = item.getKey();
 
             Producto producto =
+
                     productosEncontrados.get(
                             clave.productoId()
                     );
@@ -370,12 +379,11 @@ public class PedidoService {
                 throw conflicto(
 
                         "Uno de los productos "
-                        + "ya no está disponible."
+                                + "ya no está disponible."
                 );
             }
 
             if (producto.getPrecio() == null
-
                     || producto.getPrecio().signum() < 0) {
 
                 throw conflicto(
@@ -405,10 +413,8 @@ public class PedidoService {
                 throw conflicto(
 
                         "La talla de "
-
-                        + producto.getNombre()
-
-                        + " no está disponible."
+                                + producto.getNombre()
+                                + " no está disponible."
                 );
             }
 
@@ -417,21 +423,17 @@ public class PedidoService {
 
             int cantidad = item.getValue();
 
-            // Solamente comprobar existencias.
+            // Comprobar existencias sin descontar inventario.
 
             if (talla.getStock() == null
-
                     || talla.getStock() < cantidad) {
 
                 throw conflicto(
 
                         "No hay existencias suficientes de "
-
-                        + producto.getNombre()
-
-                        + ", talla "
-
-                        + talla.getTalla()
+                                + producto.getNombre()
+                                + ", talla "
+                                + talla.getTalla()
                 );
             }
 
@@ -479,9 +481,7 @@ public class PedidoService {
         pedido.setNombreCliente(nombre);
         pedido.setApellidoCliente(apellido);
         pedido.setTelefono(telefono);
-
         pedido.setModalidadEntrega(modalidad);
-
         pedido.setObservaciones(observaciones);
 
         pedido.setEstado("PENDIENTE");
@@ -569,7 +569,6 @@ public class PedidoService {
             );
 
             pedido.setCostoMensajeria(
-
                     new BigDecimal("0.00")
             );
         }
@@ -587,7 +586,6 @@ public class PedidoService {
                 generarRespuesta(pedidoGuardado);
 
         // Notificar unicamente al crear un pedido nuevo.
-        // EmailService enviara el correo despues del commit.
 
         eventPublisher.publishEvent(
 
@@ -625,7 +623,6 @@ public class PedidoService {
 
     @Transactional(readOnly = true)
     public Page<PedidoResponseDTO> listarAdmin(
-
             Pageable pageable
     ) {
 
@@ -642,6 +639,7 @@ public class PedidoService {
             String estado,
 
             Pageable pageable
+
     ) {
 
         if (estado == null || estado.isBlank()) {
@@ -667,7 +665,6 @@ public class PedidoService {
 
     @Transactional(readOnly = true)
     public PedidoResponseDTO.ResumenPublico consultar(
-
             UUID token
     ) {
 
@@ -726,7 +723,6 @@ public class PedidoService {
     // ============================================
 
     private PedidoResponseDTO generarRespuesta(
-
             Pedido pedido
     ) {
 
@@ -822,12 +818,12 @@ public class PedidoService {
             Pedido pedido,
 
             String urlConsulta
+
     ) {
 
         StringBuilder mensaje = new StringBuilder();
 
         mensaje.append(
-
                 "🛍️ *CANASTILLA DE ANYI FASHION*\n\n"
         );
 
@@ -857,8 +853,9 @@ public class PedidoService {
 
                     .append("*\n");
 
-            // Los productos de talla Unidad no muestran talla
-            // ni color en el mensaje. Los datos del pedido se conservan.
+            // Si la talla es Unidad,
+            // no mostrar talla ni color.
+
             boolean esUnidad = detalle.getTalla() != null
 
                     && "Unidad".equalsIgnoreCase(
@@ -939,7 +936,7 @@ public class PedidoService {
         }
 
         // ============================================
-        // TASA HISTORICA Y SUBTOTALES
+        // TOTAL DE PRODUCTOS
         // ============================================
 
         mensaje.append("💰 *Total a pagar:*\n")
@@ -970,7 +967,6 @@ public class PedidoService {
         if (pedido.isPagaMensajeria()) {
 
             mensaje.append(
-
                     "🚚 *ENTREGA A DOMICILIO*\n"
             );
 
@@ -1000,7 +996,6 @@ public class PedidoService {
             } else {
 
                 mensaje.append(
-
                         "Mensajería: pendiente de cotización.\n"
                 );
             }
@@ -1023,11 +1018,12 @@ public class PedidoService {
         } else {
 
             mensaje.append(
-
                     "🏪 *RECOGIDA EN TIENDA*\n"
             );
 
-            mensaje.append("Mensajería: No aplica.\n");
+            mensaje.append(
+                    "Mensajería: No aplica.\n"
+            );
 
             mensaje.append("📍 Dirección: ")
 
@@ -1050,8 +1046,13 @@ public class PedidoService {
 
                     .append(" CUP*\n");
 
-        } else if (pedido.getSubtotalProductosCup() != null
-                && pedido.isPagaMensajeria()) {
+        } else if (
+
+                pedido.getSubtotalProductosCup() != null
+
+                && pedido.isPagaMensajeria()
+
+        ) {
 
             mensaje.append(
 
@@ -1123,7 +1124,6 @@ public class PedidoService {
     // ============================================
 
     private Map<ClaveProducto, Integer> agruparProductos(
-
             List<CrearPedidoDTO.ProductoPedidoDTO> productos
     ) {
 
@@ -1136,7 +1136,7 @@ public class PedidoService {
             throw invalido(
 
                     "El pedido debe contener "
-                    + "entre 1 y 100 líneas."
+                            + "entre 1 y 100 líneas."
             );
         }
 
@@ -1166,7 +1166,11 @@ public class PedidoService {
 
             String talla = normalizarTalla(
 
-                    requerido(item.talla(), "talla", 20)
+                    requerido(
+                            item.talla(),
+                            "talla",
+                            20
+                    )
             );
 
             ClaveProducto clave = new ClaveProducto(
@@ -1190,7 +1194,7 @@ public class PedidoService {
                 throw invalido(
 
                         "La cantidad de una talla "
-                        + "supera el límite permitido."
+                                + "supera el límite permitido."
                 );
             }
         }
@@ -1207,6 +1211,7 @@ public class PedidoService {
             BigDecimal latitud,
 
             BigDecimal longitud
+
     ) {
 
         if (latitud == null && longitud == null) {
@@ -1252,6 +1257,7 @@ public class PedidoService {
             BigDecimal a,
 
             BigDecimal b
+
     ) {
 
         if (a == null || b == null) {
@@ -1280,7 +1286,6 @@ public class PedidoService {
     // ============================================
 
     private static String normalizarTelefono(
-
             String telefono
     ) {
 
@@ -1291,6 +1296,7 @@ public class PedidoService {
                 "teléfono",
 
                 40
+
         ).replaceAll("[\\s()\\-]", "");
 
         if (!valor.matches("\\+?[0-9]{7,15}")) {
@@ -1314,6 +1320,7 @@ public class PedidoService {
             String campo,
 
             int maximo
+
     ) {
 
         String resultado = opcional(
@@ -1328,7 +1335,6 @@ public class PedidoService {
         if (resultado == null) {
 
             throw invalido(
-
                     "Debes especificar " + campo + "."
             );
         }
@@ -1343,6 +1349,7 @@ public class PedidoService {
             String campo,
 
             int maximo
+
     ) {
 
         if (valor == null) {
@@ -1364,7 +1371,6 @@ public class PedidoService {
                 || resultado.indexOf(0) >= 0) {
 
             throw invalido(
-
                     "Valor inválido para " + campo + "."
             );
         }
@@ -1377,7 +1383,6 @@ public class PedidoService {
     // ============================================
 
     private static ResponseStatusException invalido(
-
             String mensaje
     ) {
 
@@ -1390,7 +1395,6 @@ public class PedidoService {
     }
 
     private static ResponseStatusException conflicto(
-
             String mensaje
     ) {
 

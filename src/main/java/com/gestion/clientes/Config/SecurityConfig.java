@@ -123,7 +123,9 @@ public class SecurityConfig {
                                 "/api/admin/**"
                         ).hasRole("ADMIN")
 
-                        // Comprobar estado del backend.
+                        // =================================
+                        // MONITORIZACION DEL BACKEND
+                        // =================================
 
                         .requestMatchers(
                                 HttpMethod.GET,
@@ -137,14 +139,18 @@ public class SecurityConfig {
                                 "/api/public/ping"
                         ).permitAll()
 
-                        // Fotografias publicas.
+                        // =================================
+                        // FOTOGRAFIAS PUBLICAS
+                        // =================================
 
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/uploads/**"
                         ).permitAll()
 
-                        // Catalogo publico.
+                        // =================================
+                        // CATALOGO PUBLICO
+                        // =================================
 
                         .requestMatchers(
                                 HttpMethod.GET,
@@ -160,14 +166,33 @@ public class SecurityConfig {
                                 "/api/public/geocodificar-direccion"
                         ).permitAll()
 
-                        // Crear pedidos.
+                        // =================================
+                        // VALIDAR ZONA DE MENSAJERIA
+                        // =================================
+
+                        // Permitir comprobar si una ubicacion
+                        // pertenece a la zona de mensajeria.
+                        //
+                        // No requiere iniciar sesion.
+                        // No modifica inventario ni pedidos.
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/public/validar-zona-mensajeria"
+                        ).permitAll()
+
+                        // =================================
+                        // CREAR PEDIDOS
+                        // =================================
 
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/pedidos"
                         ).permitAll()
 
-                        // Consultar vale mediante token.
+                        // =================================
+                        // CONSULTAR VALE MEDIANTE TOKEN
+                        // =================================
 
                         .requestMatchers(
                                 HttpMethod.GET,
