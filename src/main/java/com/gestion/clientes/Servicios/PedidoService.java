@@ -813,10 +813,9 @@ public class PedidoService {
     // GENERAR MENSAJE PARA WHATSAPP
     // ============================================
 
-    private String generarMensajeWhatsApp(Pedido pedido,String urlConsulta) {// ============================================
+// ============================================
 // FORMATEAR IMPORTES PARA WHATSAPP
 // ============================================
-
 private static String formatearCupWhatsApp(
         BigDecimal importe
 ) {
