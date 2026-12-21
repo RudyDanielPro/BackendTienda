@@ -970,18 +970,6 @@ public class PedidoService {
                     "🚚 *ENTREGA A DOMICILIO*\n"
             );
 
-            if (pedido.getKilometrosFacturables() != null) {
-
-                mensaje.append("Distancia: ")
-
-                        .append(
-                                pedido.getKilometrosFacturables()
-                                        .toPlainString()
-                        )
-
-                        .append(" km\n");
-            }
-
             if (pedido.getCostoMensajeria() != null) {
 
                 mensaje.append("Mensajería: ")
