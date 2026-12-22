@@ -931,7 +931,8 @@ private String generarMensajeWhatsApp(
 
                 .append("\n");
 
-        mensaje.append("Precio unitario: ")
+        if( detalle.getCantidad()==1){
+                 mensaje.append("Precio unitario: ")
 
                 .append(
                         formatearImporteWhatsApp(
@@ -943,6 +944,7 @@ private String generarMensajeWhatsApp(
                 )
 
                 .append("\n");
+        }
 
         mensaje.append("Subtotal: ")
 
