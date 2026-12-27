@@ -408,6 +408,15 @@ public class InterseccionesCallesService {
     // BUSCAR CUADRA MEDIANTE TRES CALLES
     // ============================================
 
+    /**
+     * Comprueba un nombre completo o alias exacto del mapa.
+     * No aplica correcciones aproximadas ni consume consultas externas.
+     */
+    public boolean nombreRegistradoExacto(String calle) {
+        return disponible && calle != null
+                && indice.containsKey(normalizar(calle));
+    }
+
     public List<ResultadoCuadra> buscar(
             String callePrincipal,
             String primeraEntrecalle,
@@ -422,6 +431,17 @@ public class InterseccionesCallesService {
             String segundaEntrecalle,
             String municipioIndicado
     ) {
+        // Cuadras confirmadas localmente cuyo nombre de entrecalle
+        // no está representado en el mapa. No crear cruces artificiales.
+        List<ResultadoCuadra> confirmadas = buscarCuadrasConfirmadas(
+                callePrincipal, primeraEntrecalle, segundaEntrecalle,
+                municipioIndicado
+        );
+
+        if (!confirmadas.isEmpty()) {
+            return confirmadas;
+        }
+
         List<ResultadoCuadra> exactas = buscarInterno(
                 callePrincipal, primeraEntrecalle, segundaEntrecalle,
                 municipioIndicado, false
@@ -435,6 +455,86 @@ public class InterseccionesCallesService {
                 callePrincipal, primeraEntrecalle, segundaEntrecalle,
                 municipioIndicado, true
         );
+    }
+
+    // ============================================
+    // CUADRAS CONFIRMADAS LOCALMENTE
+    // ============================================
+
+    private List<ResultadoCuadra> buscarCuadrasConfirmadas(
+            String callePrincipal,
+            String primeraEntrecalle,
+            String segundaEntrecalle,
+            String municipioIndicado
+    ) {
+        if (callePrincipal == null
+                || primeraEntrecalle == null
+                || segundaEntrecalle == null
+                || (municipioIndicado != null
+                    && !normalizar(municipioIndicado).equals("cerro"))) {
+            return List.of();
+        }
+
+        String primera = normalizar(primeraEntrecalle);
+        String segunda = normalizar(segundaEntrecalle);
+
+        // Aceptar ambas órdenes de las mismas dos entrecalles.
+        // No aplicar la excepción por coincidencia parcial.
+        boolean entrePatriaYLindero =
+                (primera.equals("patria") && segunda.equals("lindero"))
+                || (primera.equals("lindero") && segunda.equals("patria"));
+
+        if (!entrePatriaYLindero) {
+            return List.of();
+        }
+
+        String nombre;
+        Punto inicio;
+        Punto fin;
+
+        // Coordenadas de los tramos existentes en el mapa OSM local
+        // (extracto del 19/12/2026). La referencia a Lindero fue
+        // confirmada localmente; no supone una intersección vial OSM.
+        switch (normalizar(callePrincipal)) {
+            case "zequeira":
+                nombre = "Zequeira";
+                inicio = new Punto(23.1168440, -82.3768567);
+                fin = new Punto(23.1165926, -82.3777063);
+                break;
+
+            case "union y ahorro":
+                nombre = "Unión y Ahorro";
+                inicio = new Punto(23.1164199, -82.3767673);
+                fin = new Punto(23.1162193, -82.3774588);
+                break;
+
+            case "santovenia":
+            case "santo venia":
+                nombre = "Santovenia";
+                inicio = new Punto(23.1159147, -82.3766402);
+                fin = new Punto(23.1157574, -82.3773503);
+                break;
+
+            default:
+                return List.of();
+        }
+
+        // Punto medio del tramo real, no de una vivienda específica.
+        BigDecimal latitud = BigDecimal.valueOf(inicio.latitud())
+                .add(BigDecimal.valueOf(fin.latitud()))
+                .divide(BigDecimal.valueOf(2), 7, RoundingMode.HALF_UP);
+
+        BigDecimal longitud = BigDecimal.valueOf(inicio.longitud())
+                .add(BigDecimal.valueOf(fin.longitud()))
+                .divide(BigDecimal.valueOf(2), 7, RoundingMode.HALF_UP);
+
+        return List.of(new ResultadoCuadra(
+                latitud,
+                longitud,
+                nombre + " entre Patria y Lindero — Municipio: Cerro",
+                BigDecimal.valueOf(distancia(inicio, fin))
+                        .setScale(2, RoundingMode.HALF_UP)
+        ));
     }
 
     private List<ResultadoCuadra> buscarInterno(
