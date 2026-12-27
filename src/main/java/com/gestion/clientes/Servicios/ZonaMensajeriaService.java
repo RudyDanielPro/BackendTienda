@@ -216,8 +216,8 @@ public class ZonaMensajeriaService {
             return false;
         }
 
-        // Si el archivo no esta disponible,
-        // no permitir ubicaciones sin verificar.
+        // No aceptar coordenadas verificadas
+        // si el archivo del limite no esta disponible.
 
         if (limite.isEmpty()) {
 
@@ -351,19 +351,63 @@ public class ZonaMensajeriaService {
 
     ) {
 
+        // ========================================
+        // DIRECCION NO LOCALIZADA
+        // ========================================
+
+        // Permitir crear el vale sin coordenadas.
+        // La mensajeria quedara pendiente de
+        // cotizacion por el administrador.
+
+        if (latitud == null && longitud == null) {
+
+            return;
+        }
+
+        // ========================================
+        // COORDENADAS INCOMPLETAS
+        // ========================================
+
         if (latitud == null || longitud == null) {
 
             throw new ResponseStatusException(
 
                     HttpStatus.BAD_REQUEST,
 
-                    "Debes confirmar la ubicación de entrega en La Habana."
+                    "Las coordenadas de entrega están incompletas."
             );
         }
 
+        // ========================================
+        // VALIDAR COORDENADAS
+        // ========================================
+
+        if (!coordenadasValidas(
+
+                latitud.doubleValue(),
+
+                longitud.doubleValue()
+
+        )) {
+
+            throw new ResponseStatusException(
+
+                    HttpStatus.BAD_REQUEST,
+
+                    "Las coordenadas de entrega no son válidas."
+            );
+        }
+
+        // ========================================
+        // VALIDAR LIMITE DE LA HABANA
+        // ========================================
+
         if (!contiene(
+
                 latitud,
+
                 longitud
+
         )) {
 
             throw new ResponseStatusException(
