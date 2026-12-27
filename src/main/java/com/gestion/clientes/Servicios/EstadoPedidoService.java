@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.*;
 
@@ -125,6 +127,19 @@ public class EstadoPedidoService {
             return pedidoService.obtenerAdmin(pedidoId);
         }
 
+        // No se puede aprobar una entrega sin conocer su importe.
+        // Un costo de 0.00 CUP representa una entrega gratuita.
+        if ((nuevoEstado == EstadoPedido.APROBADO
+                || nuevoEstado == EstadoPedido.APROBADO_SIN_REBAJAR)
+                && pedido.isPagaMensajeria()
+                && (pedido.getCostoMensajeria() == null
+                    || pedido.getCostoMensajeria().signum() < 0)) {
+
+            throw conflicto(
+                    "Debes cotizar la mensajería antes de aprobar el vale."
+            );
+        }
+
         boolean descuentoAnterior =
                 estadoAnterior.isDescuentaInventario();
 
@@ -169,6 +184,64 @@ public class EstadoPedidoService {
 
         pedido.setEstado(nuevoEstado.name());
 
+        pedidoRepository.saveAndFlush(pedido);
+
+        return pedidoService.obtenerAdmin(pedidoId);
+    }
+
+    // ============================================
+    // COTIZAR MENSAJERIA MANUALMENTE EN CUP
+    // ============================================
+
+    @Transactional
+    public PedidoResponseDTO cotizarMensajeria(
+            Long pedidoId,
+            BigDecimal costoCup
+    ) {
+        if (pedidoId == null || pedidoId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Identificador de pedido inválido."
+            );
+        }
+
+        // costo_mensajeria es NUMERIC(15, 2).
+        // Cero es válido; null no equivale a cero.
+        if (costoCup == null
+                || costoCup.signum() < 0
+                || costoCup.compareTo(new BigDecimal("9999999999999.99")) > 0
+                || costoCup.stripTrailingZeros().scale() > 2) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Indica un costo en CUP no negativo con hasta dos decimales."
+            );
+        }
+
+        Pedido pedido = pedidoRepository.buscarParaActualizar(pedidoId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Pedido no encontrado."
+                ));
+
+        if (!pedido.isPagaMensajeria()) {
+            throw conflicto("Este vale corresponde a una recogida en tienda.");
+        }
+
+        // Evita cambiar un importe que el cliente ya recibió aprobado.
+        if (!EstadoPedido.PENDIENTE.name().equals(pedido.getEstado())) {
+            throw conflicto("Solo puedes cotizar un vale pendiente.");
+        }
+
+        // No reemplazar las coordenadas ni la dirección original.
+        // Una cotización manual no se basa en kilómetros facturables.
+        pedido.setCostoMensajeria(costoCup.setScale(2, RoundingMode.UNNECESSARY));
+        pedido.setDistanciaRealKm(null);
+        pedido.setKilometrosFacturables(null);
+        pedido.setProveedorRuta(null);
+
+        // El importe total se obtiene de subtotalProductosCup +
+        // costoMensajeria, con la tasa histórica del vale.
+        // No descontar inventario, cambiar estado ni enviar otro correo.
         pedidoRepository.saveAndFlush(pedido);
 
         return pedidoService.obtenerAdmin(pedidoId);
